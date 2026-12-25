@@ -1,0 +1,318 @@
+// The question screen: Learn, free practice and the final test all run through it.
+import { tr, name, loadView, loadLayer, loadFlags, places, topics, answerOf, thing, tappedName, flag, match } from './data.js';
+import { difference } from './hints.js';
+import { store, save } from './store.js';
+import { prepare } from './map.js';
+
+const DIRECT = 650; // ms until the next question follows a right answer
+export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const touch = () => matchMedia('(pointer: coarse)').matches;
+export const typing = () => (store.naming === 'auto' ? !touch() : store.naming === 'type');
+const ICON = {
+  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>', ok: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>', minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>', frame: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+};
+export const icon = (n) => ICON[n].replace('<svg', '<svg class="ico" aria-hidden="true"');
+
+/** Puts the map of a topic's group on the screen. */
+export async function showMap(map, topic, group) {
+  const v = await loadView(group.view);
+  map.setView(v);
+  map.byPart = topic.kind === 'cont';
+  map.quiet = !['country', 'state'].includes(topic.kind);
+  map.asked = new Set(topic.items);
+  map.sets = null; map.layer = null;
+  if (topic.kind === 'set') map.sets = topic.things;
+  if (topic.layer) {
+    const file = await loadLayer(topic.layer);
+    const data = file[group.view];
+    map.layer = topic.layer === 'city' ? { type: 'dots', items: data } : { type: topic.lines ? 'line' : 'area', under: topic.under, shapes: (data.ready ??= prepare(data, !topic.lines)) };
+  }
+  return v;
+}
+
+/** Everything on the map that belongs to an item. */
+export function partsOf(map, topic, item) {
+  if (topic.kind === 'cont') return map.shapes.filter((s) => (s.part === 'RU~AS' ? 'AS' : map.view.continents[s.id]) === item).map((s) => s.part);
+  if (topic.kind === 'set') return topic.things[item].set;
+  return [item];
+}
+
+export function anchorOf(map, topic, item) {
+  if (topic.kind === 'cont') return map.view.labels[`c:${item}`];
+  if (topic.kind === 'set') { const l = topic.things[item].set.map((i) => map.anchor(i)).filter(Boolean); return l.length ? [l.reduce((a, p) => a + p[0], 0) / l.length, l.reduce((a, p) => a + p[1], 0) / l.length] : null; }
+  if (map.layer?.type === 'dots') { const d = map.layer.items.find((i) => i.id === item); return d && [d.x, d.y]; }
+  if (map.layer) { const s = map.layer.shapes.find((i) => i.id === item); return s && middle(s); }
+  return map.anchor(item);
+}
+const middle = (s) => { const r = s.rings.reduce((a, b) => (b.length > a.length ? b : a)); if (!s.closed) { const i = (r.length >> 2) * 2; return [r[i], r[i + 1]]; } let x = 0, y = 0; for (let i = 0; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; } return [(2 * x) / r.length, (2 * y) / r.length]; };
+
+export class Quiz {
+  constructor({ root, map, engine, mode, minutes, onEnd }) {
+    Object.assign(this, { root, map, engine, mode, minutes, onEnd, phase: 'load', away: 0 });
+    this.key = (e) => this.onKey(e);
+    this.hide = () => { if (document.hidden) this.hidden = performance.now(); else if (this.hidden) { this.away += performance.now() - this.hidden; this.hidden = 0; } };
+    document.addEventListener('keydown', this.key);
+    document.addEventListener('visibilitychange', this.hide);
+    map.onTap = (x, y) => this.tapped(x, y);
+    this.last = performance.now();
+  }
+
+  close() {
+    clearTimeout(this.timer); this.closed = true;
+    document.removeEventListener('keydown', this.key); document.removeEventListener('visibilitychange', this.hide);
+    this.map.onTap = () => {}; this.map.pulse = null; this.map.clearMarks();
+  }
+
+  async next() {
+    clearTimeout(this.timer);
+    const now = performance.now();
+    if (this.q) this.engine.addTime(Math.min(now - this.last - this.away, 60000));
+    this.last = now;
+    const q = this.engine.next();
+    if (!q) return this.finish();
+    const { map } = this, group = q.topic.group.get(q.item);
+    Object.assign(this, { q, phase: 'load', typed: '', given: null, result: null, said: null, options: null });
+    if (q.topic.id === 'flag') await loadFlags();
+    const v = await showMap(map, q.topic, group);
+    if (this.closed) return;
+    this.view = v;
+    map.pulse = null; map.clearMarks();
+    if (q.form === 'pick' || q.form === 'choose') this.options = this.choices(q);
+    if (q.form !== 'tap' && q.topic.id !== 'flag') this.colour(q.item, map.colors.accent, true);
+    this.phase = 'ask';
+    this.render();
+    const box = this.root.querySelector('.ask').getBoundingClientRect();
+    map.setInset({ top: box.bottom + 4, bottom: q.form === 'tap' ? 70 : 132, left: 0, right: 0 });
+    map.fit(this.frame(v, group, q));
+    this.root.querySelector('input')?.focus({ preventScroll: true });
+    this.t0 = performance.now(); this.away = 0; map.moved = 0; this.firstKey = 0;
+  }
+
+  /** The group's part of the map; for later questions wider, as long as the places stay large enough to tell apart. */
+  frame(v, group, q) {
+    const tight = v.frames[group.id], all = v.frames.all;
+    if (!tight || q.phase === 'test') return all;
+    const { map } = this, sizes = group.items.map((i) => Math.sqrt(map.shapes.find((s) => s.id === i)?.area ?? 0)).sort((a, b) => a - b), mid = sizes[sizes.length >> 1];
+    let t = q.phase === 'recheck' ? 1 : q.phase === 'open' && q.right ? 0.4 : 0;
+    for (; t > 0; t -= 0.15) { const f = tight.map((x, i) => x + (all[i] - x) * t); if (map.target(f).k * mid >= 17) return f; }
+    return tight;
+  }
+
+  choices(q) {
+    if (q.other) return shuffle([q.item, q.other]);
+    const near = q.topic.group.get(q.item).items.filter((i) => i !== q.item), rest = q.topic.items.filter((i) => i !== q.item && !near.includes(i));
+    return shuffle([q.item, ...shuffle(near).slice(0, 3), ...shuffle(rest)].slice(0, 4));
+  }
+
+  colour(item, color, line) { for (const id of partsOf(this.map, this.q.topic, item)) this.map.paint.set(id, { fill: color, line: line ? color : null }); this.map.draw(); }
+
+  hit(x, y) {
+    const { map, q } = this, t = q.topic;
+    if (t.kind === 'cont') { const id = map.hit(x, y); return id === 'RU~AS' ? 'AS' : id === 'RU~EU' ? 'EU' : map.view.continents[id] ?? null; }
+    const id = map.hit(x, y, t.kind === 'set' ? undefined : q.item);
+    if (t.kind !== 'set' || !id) return id;
+    if (t.things[q.item].set.includes(id)) return q.item;
+    this.country = id;
+    return t.items.filter((i) => t.things[i].set.includes(id)).sort((a, b) => t.things[a].set.length - t.things[b].set.length)[0] ?? id;
+  }
+
+  tapped(x, y) {
+    const { q, phase } = this;
+    if (phase === 'right') return this.next();
+    if (phase === 'wrong' && this.hit(x, y) === q.item) return this.go();
+    if (phase !== 'ask' || q.form !== 'tap') return;
+    const id = this.hit(x, y);
+    if (!id) return;
+    if (places.territories[id]?.of === q.item) return this.tell(tr(`That is ${tappedName(id)}. Tap the country itself.`, `Das ist ${tappedName(id)}. Tippe das Land selbst an.`));
+    this.answer(id === q.item, id);
+  }
+
+  tell(text) { const e = this.root.querySelector('.tell'); if (e) { e.textContent = text; e.hidden = false; } }
+
+  answer(right, given = null) {
+    const { q, map } = this, c = map.colors;
+    const end = this.firstKey || performance.now();
+    this.given = given;
+    this.result = this.engine.answer({ right, ms: Math.max(0, end - this.t0 - map.moved - this.away), given });
+    save();
+    if (this.mode === 'test') return this.next();
+    this.phase = right ? 'right' : 'wrong';
+    this.reveal();
+    this.render();
+    if (right) {
+      if (navigator.vibrate && touch()) navigator.vibrate(12);
+      const note = this.result.known && q.topic.id === 'cap' && thing(q.topic, q.item).note;
+      this.timer = setTimeout(() => this.next(), note ? 3200 : this.result.typo || q.form !== 'tap' ? DIRECT + 350 : DIRECT);
+    } else if (q.form !== 'pick' || map.view) {
+      // make sure that the right place is in sight and not behind the panel
+      const a = anchorOf(map, q.topic, q.item), panel = this.root.querySelector('.foot').getBoundingClientRect();
+      map.setInset({ ...map.inset, bottom: map.h - panel.top + 8 });
+      if (a) { const [x, y] = map.toScreen(...a), f = map.free(); if (x < 24 || x > map.w - 24 || y < f.y + 20 || y > f.y + f.h - 20) map.fly({ ...map.cam, x: a[0], y: a[1] }, 300); }
+    }
+    c;
+  }
+
+  /** Shows the right place, and what was tapped or named instead. */
+  reveal() {
+    const { q, map, given } = this, c = map.colors, right = this.phase === 'right';
+    map.clearMarks();
+    if (!right && given) {
+      this.colour(given, c.wrong);
+      const p = anchorOf(map, q.topic, given) ?? map.anchor(this.country ?? given), o = q.topic.things[given];
+      const text = o ? name(answerOf(q.topic, given)) + (q.topic.capital ? ` · ${name(o)}` : '') : tappedName(given);
+      if (p && text) map.labels.push({ x: p[0], y: p[1], text, color: c.wrong });
+    }
+    this.colour(q.item, c.right, true);
+    const a = anchorOf(map, q.topic, q.item);
+    if (a) {
+      const dot = q.topic.capital && map.view.dots?.[q.item], o = thing(q.topic, q.item);
+      const p = dot || a;
+      if (dot) map.marks.push({ x: dot[0], y: dot[1], color: c.text });
+      map.labels.push({ x: p[0], y: p[1], text: q.topic.capital ? `${name(answerOf(q.topic, q.item))} · ${name(o)}` : name(o), color: c.right, big: true });
+    }
+    map.pulse = right ? null : partsOf(map, q.topic, q.item)[0];
+    map.draw();
+  }
+
+  /** After a miss: on to the next question, or first to the mix-up training. */
+  go() {
+    if (this.phase === 'wrong' && this.result?.mixup) { this.phase = 'mixup'; return this.contrast(); }
+    this.next();
+  }
+
+  contrast() {
+    const { map, q, result: { mixup: m } } = this, c = map.colors;
+    map.pulse = null; map.clearMarks();
+    const both = [[m.a, c.accent], [m.b, c.warn]], pts = [];
+    for (const [i, color] of both) {
+      this.colour(i, color, true);
+      const p = anchorOf(map, q.topic, i);
+      if (p) { pts.push(p); map.labels.push({ x: p[0], y: p[1], text: name(q.topic.capital ? answerOf(q.topic, i) : thing(q.topic, i)), color, big: true }); }
+    }
+    this.render();
+    const foot = this.root.querySelector('.foot').getBoundingClientRect();
+    map.setInset({ top: this.root.querySelector('.bar').getBoundingClientRect().bottom, bottom: map.h - foot.top + 8, left: 0, right: 0 });
+    if (pts.length === 2) {
+      const span = Math.max(Math.abs(pts[0][0] - pts[1][0]), Math.abs(pts[0][1] - pts[1][1]), 500), x = (pts[0][0] + pts[1][0]) / 2, y = (pts[0][1] + pts[1][1]) / 2;
+      map.fly(map.target([x - span, y - span * 0.8, x + span, y + span * 0.8]), 380);
+    }
+  }
+
+  submit() {
+    const value = this.root.querySelector('input')?.value ?? '';
+    const r = match(value, this.q.topic, this.q.item);
+    this.said = r.empty || r.right || r.given ? null : value.trim();
+    this.typo = r.typo;
+    this.answer(r.right, r.given);
+  }
+
+  act(what, value) {
+    if (what === 'quit') return this.finish(true);
+    if (what === 'zoom') return value === 'fit' ? this.map.fit(this.map.lastFrame) : this.map.zoom(value === 'in' ? 1.6 : 1 / 1.6);
+    if (what === 'show') return this.phase === 'ask' && this.answer(false);
+    if (what === 'check') return this.phase === 'ask' && this.submit();
+    if (what === 'reveal') { if (this.phase === 'ask') { this.firstKey = performance.now(); this.phase = 'revealed'; this.render(); } return; }
+    if (what === 'knew') return this.phase === 'revealed' && this.answer(value === '1');
+    if (what === 'pick') return this.phase === 'ask' && this.answer(value === this.q.item, value === this.q.item ? null : value);
+    if (what === 'go') return this.go();
+    if (what === 'slip' && this.phase === 'wrong') { this.result = this.engine.slip(); save(); this.given = null; this.phase = 'right'; this.reveal(); this.render(); this.timer = setTimeout(() => this.next(), DIRECT); }
+  }
+
+  onKey(e) {
+    const field = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA', enter = e.key === 'Enter', space = e.key === ' ';
+    if (e.key === 'Escape') return this.finish(true);
+    if (field && e.target.classList.contains('hook')) return;
+    if (field && this.phase === 'ask') { if (!this.firstKey && e.key.length === 1) this.firstKey = performance.now(); if (enter) { e.preventDefault(); this.submit(); } return; }
+    if (!enter && !space && !/^[1-4]$/.test(e.key)) return;
+    if (e.target.tagName === 'BUTTON' && (enter || space) && !e.target.closest('.foot')) return;
+    e.preventDefault();
+    if (/^[1-4]$/.test(e.key)) { if (this.options && this.phase === 'ask' && this.options[e.key - 1]) this.act('pick', this.options[e.key - 1]); else if (this.phase === 'revealed' && e.key < 3) this.act('knew', e.key === '1' ? '0' : '1'); return; }
+    if (this.phase === 'ask' && this.q.form === 'name') return this.act('reveal');
+    if (this.phase === 'revealed') return this.act('knew', '1');
+    if (this.phase === 'wrong' || this.phase === 'mixup') return this.go();
+    if (this.phase === 'right') return this.next();
+  }
+
+  finish(early = false) { if (this.closed) return; if (this.q) this.engine.addTime(Math.min(performance.now() - this.last - this.away, 60000)); this.close(); save(); this.onEnd({ early }); }
+
+  // ---- what stands on the screen; can be drawn again at any time, for example after switching the language
+
+  render() {
+    if (this.closed) return;
+    const { q } = this, t = q.topic, kept = this.root.querySelector('.answer input')?.value ?? '';
+    this.root.innerHTML = `<div class="quiz is-${this.phase}">
+      <div class="top">${this.bar()}
+      ${this.phase === 'mixup' ? '' : `<div class="ask ${t.id === 'flag' && q.form !== 'pick' ? 'withflag' : ''}">${this.question()}</div>`}</div>
+      <div class="zoom"><button data-do="zoom" data-v="in" aria-label="${tr('Zoom in', 'Vergrößern')}">${icon('plus')}</button><button data-do="zoom" data-v="out" aria-label="${tr('Zoom out', 'Verkleinern')}">${icon('minus')}</button><button data-do="zoom" data-v="fit" aria-label="${tr('Back to the whole section', 'Zurück zum Ausschnitt')}">${icon('frame')}</button></div>
+      <div class="foot" aria-live="polite">${this.foot()}</div></div>`;
+    const input = this.root.querySelector('.answer input');
+    if (input && kept) { input.value = kept; input.focus({ preventScroll: true }); }
+    if (this.phase === 'right' || this.phase === 'wrong') this.reveal();
+  }
+
+  bar() {
+    const e = this.engine;
+    let part = 0, text = '';
+    if (this.mode === 'learn') {
+      part = Math.min(1, e.s.spent / e.budget);
+      const left = Math.ceil(e.timeLeft() / 60000);
+      text = left > 0 ? tr(`${left} min left`, `noch ${left} min`) : tr(`Finishing ${e.unfinished()}`, `Noch ${e.unfinished()} fertig machen`);
+    } else if (this.mode === 'test') { part = e.i / e.list.length; text = `${Math.min(e.i + 1, e.list.length)} / ${e.list.length}`; } else text = tr(`${e.right} right, ${e.wrong} wrong`, `${e.right} richtig, ${e.wrong} falsch`);
+    return `<div class="bar"><button class="round" data-do="quit" aria-label="${tr('End', 'Beenden')}">${icon('x')}</button><div class="track"><i style="width:${(part * 100).toFixed(1)}%"></i></div><span class="left">${text}</span>${langSwitch()}</div>`;
+  }
+
+  question() {
+    const { q, phase } = this, t = q.topic, o = thing(t, q.item), done = phase === 'right';
+    const tag = q.phase === 'drill' ? `<b class="tag warn">${tr('Mix-up training', 'Verwechslung')}</b>` : q.phase === 'new' ? `<b class="tag">${tr('new', 'neu')}</b>` : q.phase === 'recheck' ? `<b class="tag">${tr('re-check', 'Kontrolle')}</b>` : '';
+    const head = `<div class="kind">${tr(...t.one)}${tag}</div>`;
+    const tick = done ? `<span class="tick">${icon('ok')}</span>` : '';
+    const line = (s) => `<div class="how">${s}</div>`;
+    if (t.id === 'flag') {
+      if (q.form === 'pick') return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(tr('Which flag is it?', 'Welche Flagge gehört dazu?'))}`;
+      const text = phase === 'ask' ? (q.form === 'tap' ? tr('Tap the country.', 'Tippe das Land an.') : tr('Whose flag is this?', 'Wessen Flagge ist das?')) : '';
+      return `<div class="flagrow">${flag(q.item, 'large')}<div>${head}${text ? line(text) : `<div class="big">${esc(name(o))}${tick}</div>`}</div></div>`;
+    }
+    if (t.capital) {
+      if (q.form === 'tap') return `${head}<div class="big">${esc(name(answerOf(t, q.item)))}${tick}</div>${line(phase === 'ask' ? (t.kind === 'country' ? tr('Tap its country.', 'Tippe das Land dazu an.') : tr('Tap its state.', `Tippe ${t.location === 'st-DE' ? 'das Bundesland' : 'den Bundesstaat'} dazu an.`)) : esc(name(o)))}`;
+      return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr('What is its capital?', 'Wie heißt die Hauptstadt?') : esc(name(answerOf(t, q.item))))}`;
+    }
+    if (q.form === 'tap' || phase !== 'ask') return `${head}<div class="big">${esc(name(o))}${tick}</div>${phase === 'ask' ? line(tr('Tap it on the map.', 'Tippe auf die Stelle in der Karte.')) : ''}`;
+    return `${head}<div class="big">${tr('What is this called?', 'Wie heißt das?')}</div>`;
+  }
+
+  foot() {
+    const { q, phase, result, given } = this, t = q.topic, o = thing(t, q.item);
+    const pair = t.capital ? `${name(o)}: ${name(answerOf(t, q.item))}` : name(o);
+    if (phase === 'ask') {
+      if (q.form === 'tap') return `<p class="tell" hidden></p>${this.mode === 'test' ? `<button class="ghost" data-do="show">${tr("Don't know", 'Weiß ich nicht')}</button>` : `<button class="ghost" data-do="show">${tr('Show me', 'Zeig es mir')}</button>`}`;
+      if (this.options) return `<div class="options ${q.form}">${this.options.map((i, n) => `<button data-do="pick" data-v="${i}">${q.form === 'pick' ? flag(i, 'large') : esc(name(answerOf(t, i)))}<kbd>${n + 1}</kbd></button>`).join('')}</div>`;
+      if (typing()) return `<div class="answer"><input type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="${tr('Your answer', 'Deine Antwort')}" placeholder="${tr('Type the name', 'Namen eintippen')}"><button class="main" data-do="check">${tr('Check', 'Prüfen')}</button><button class="ghost" data-do="show">${tr("Don't know", 'Weiß ich nicht')}</button></div>`;
+      return `<button class="main wide" data-do="reveal">${tr('Show the name', 'Namen zeigen')}</button><p class="dim">${tr('Think of it first.', 'Überleg erst selbst.')}</p>`;
+    }
+    if (phase === 'revealed') return `<div class="panel"><p class="sol">${esc(pair)}</p><div class="two"><button data-do="knew" data-v="0">${tr("Didn't know", 'Nicht gewusst')}</button><button class="main" data-do="knew" data-v="1">${tr('Knew it', 'Gewusst')}</button></div></div>`;
+    if (phase === 'right') return result?.slow ? `<p class="pill">${tr('Right, but slow. It comes again.', 'Richtig, aber langsam. Kommt noch mal.')}</p>` : this.typo ? `<p class="pill">${tr('Right. Spelling:', 'Richtig. Schreibweise:')} <b>${esc(name(answerOf(t, q.item)))}</b></p>` : t.id === 'cap' && result?.known && o.note ? `<p class="pill">${esc(tr(...o.note))}</p>` : '';
+    if (phase === 'mixup') {
+      const { a, b } = result.mixup, text = difference(t, a, b, (i) => anchorOf(this.map, t, i));
+      const side = (i, cls) => `<div class="${cls}">${t.id === 'flag' ? flag(i, 'large') : ''}<b>${esc(t.capital ? `${name(answerOf(t, i))}` : name(thing(t, i)))}</b>${t.capital ? `<span>${esc(name(thing(t, i)))}</span>` : ''}</div>`;
+      return `<div class="panel"><p class="kind">${tr('You mix these up', 'Die beiden verwechselst du')}</p><div class="versus">${side(a, 'a')}${side(b, 'b')}</div>${text ? `<p>${esc(text)}</p>` : ''}<button class="main wide" data-do="go">${tr('Train them now', 'Jetzt üben')}</button></div>`;
+    }
+    // a miss
+    const other = given && t.things[given], wrote = this.said;
+    const title = other ? (t.capital && q.form !== 'tap' ? tr(`${name(answerOf(t, given))} belongs to ${name(other)}.`, `${name(answerOf(t, given))} gehört zu: ${name(other)}.`) : q.form === 'tap' ? tr(`That was ${name(other)}.`, `Das war ${name(other)}.`) : tr(`Not ${name(other)}.`, `Nicht ${name(other)}.`))
+      : given ? tr(`That was ${tappedName(given)}.`, `Das war ${tappedName(given)}.`) : wrote ? tr(`Not "${wrote}".`, `Nicht „${wrote}“.`) : '';
+    const text = other ? difference(t, q.item, given, (i) => anchorOf(this.map, t, i)) : '';
+    const hook = store.notes[q.key];
+    return `<div class="panel miss">${title ? `<p class="no">${icon('x')}<span>${esc(title)}</span></p>` : ''}
+      <p class="sol">${t.id === 'flag' && other ? `${flag(q.item)} ` : ''}${esc(pair)}${t.id === 'flag' && other ? `<span class="vs">${flag(given)} ${esc(name(other))}</span>` : ''}</p>
+      ${text ? `<p>${esc(text)}</p>` : ''}${t.id === 'cap' && o.note ? `<p>${esc(tr(...o.note))}</p>` : ''}${hook && !result.parked ? `<p class="mine">${esc(hook)}</p>` : ''}
+      ${result.parked ? `<p class="warnline">${tr('Five misses: this one rests until next time.', 'Fünf Fehler: Das ruht jetzt bis zum nächsten Mal.')}</p><input class="hook" data-key="${q.key}" value="${esc(hook ?? '')}" maxlength="140" placeholder="${tr('Your own memory hook, if you like', 'Eigene Eselsbrücke, wenn du magst')}">` : ''}
+      <div class="two">${(given || wrote) && this.mode === 'learn' && q.phase !== 'drill' ? `<button data-do="slip">${tr('That was a slip', 'Vertippt')}</button>` : ''}<button class="main" data-do="go">${tr('Next', 'Weiter')}</button></div>
+      ${q.form === 'pick' ? '' : `<p class="dim small">${tr('Or tap the glowing place.', 'Oder tippe auf die leuchtende Stelle.')}</p>`}</div>`;
+  }
+}
+
+const shuffle = (l) => l.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+export const langSwitch = () => `<div class="lang" role="group" aria-label="${tr('Language of all names', 'Sprache aller Namen')}">${['en', 'de'].map((l) => `<button data-do="lang" data-v="${l}" aria-pressed="${tr('en', 'de') === l}">${l.toUpperCase()}</button>`).join('')}</div>`;
+export { topics };

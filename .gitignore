@@ -1,0 +1,7 @@
+# planning notes stay on the PC
+PLAN.md
+CLAUDE-CHANGES.md
+# downloaded map data and packages, see README
+tools/sources/
+tools/node_modules/
+*.tmp

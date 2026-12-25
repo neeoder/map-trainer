@@ -1,0 +1,14 @@
+{
+  "name": "map-trainer-tools",
+  "private": true,
+  "type": "module",
+  "description": "Scripts that turn the source data into the files in ../docs/data",
+  "dependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "d3-geo": "3.1.2",
+    "flag-icons": "7.9.0",
+    "topojson-client": "3.1.0",
+    "topojson-server": "3.0.1",
+    "topojson-simplify": "3.0.3"
+  }
+}
