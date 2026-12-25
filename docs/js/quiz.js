@@ -1,6 +1,6 @@
 // The question screen: Learn, free practice and the final test all run through it.
-import { ui, tr, name, loadView, loadLayer, loadFlags, places, answerOf, pairText, thing, tappedName, flag, match } from './data.js';
-import { difference } from './hints.js';
+import { ui, tr, name, loadView, loadLayer, loadFlags, places, answerOf, pairText, thing, tappedName, flag, match, hookOf } from './data.js';
+import { difference, known } from './hints.js';
 import { store, save } from './store.js';
 import { prepare, middle } from './map.js';
 
@@ -348,11 +348,11 @@ export class Quiz {
     const title = other ? (t.capital && q.form !== 'tap' ? tr(`${name(answerOf(t, given))} belongs to ${name(other)}.`, `${name(answerOf(t, given))} gehört zu: ${name(other)}.`) : q.form === 'tap' ? tr(`You tapped: ${name(other)}`, `Angetippt: ${name(other)}`) : tr(`Not this one: ${name(other)}`, `Nicht das hier: ${name(other)}`))
       : given ? tr(`You tapped: ${tappedName(given)}`, `Angetippt: ${tappedName(given)}`) : wrote ? tr(`Not "${wrote}".`, `Nicht „${wrote}“.`) : '';
     const text = other ? difference(t, q.item, given, (i) => anchorOf(this.map, t, i)) : '';
-    const hook = store.notes[q.key], set = this.on ? t.set(q.item) : [], names = (l) => esc(l.map((i) => name(t.option(i))).join(', '));
+    const hook = store.notes[q.key], hint = other && known(t, q.item, given) ? '' : hookOf(t, q.item), set = this.on ? t.set(q.item) : [], names = (l) => esc(l.map((i) => name(t.option(i))).join(', '));
     const extra = [...(this.on ?? [])].filter((i) => !set.includes(i)), missing = this.on?.size ? set.filter((i) => !this.on.has(i)) : [];
     return `<div class="panel miss">${title ? `<p class="no">${icon('x')}<span>${esc(title)}</span></p>` : ''}${extra.length ? `<p class="no">${icon('x')}<span>${tr('Wrong', 'Falsch')}: ${names(extra)}</span></p>` : ''}${missing.length ? `<p class="warnline">${tr('Missing', 'Fehlt')}: ${names(missing)}</p>` : ''}
       <p class="sol">${t.id === 'flag' && other ? `${flag(q.item)} ` : ''}${esc(pair)}${t.id === 'flag' && other ? `<span class="vs">${flag(given)} ${esc(name(other))}</span>` : ''}</p>
-      ${text ? `<p>${esc(text)}</p>` : ''}${t.id === 'cap' && o.note ? `<p>${esc(tr(...o.note))}</p>` : ''}${t.hint?.(q.item) ? `<p>${esc(name(t.hint(q.item)))}</p>` : ''}${hook && !result.parked ? `<p class="mine">${esc(hook)}</p>` : ''}
+      ${text ? `<p>${esc(text)}</p>` : ''}${t.id === 'cap' && o.note ? `<p>${esc(tr(...o.note))}</p>` : ''}${t.hint?.(q.item) ? `<p>${esc(name(t.hint(q.item)))}</p>` : ''}${hint ? `<p>${esc(hint)}</p>` : ''}${hook && !result.parked ? `<p class="mine">${esc(hook)}</p>` : ''}
       ${result.parked ? `<p class="warnline">${tr('Five misses: this one rests until next time.', 'Fünf Fehler: Das ruht jetzt bis zum nächsten Mal.')}</p><input class="hook" data-key="${q.key}" value="${esc(hook ?? '')}" maxlength="140" placeholder="${tr('Your own memory hook, if you like', 'Eigene Eselsbrücke, wenn du magst')}">` : ''}
       <div class="two">${(given || wrote || this.on?.size) && this.mode === 'learn' && q.phase !== 'drill' ? `<button data-do="slip">${tr('That was a slip', 'Vertippt')}</button>` : ''}<button class="main" data-do="go">${tr('Next', 'Weiter')}</button></div>
       ${q.form === 'pick' || t.only ? '' : `<p class="dim small">${tr('Or tap the glowing place.', 'Oder tippe auf die leuchtende Stelle.')}</p>`}</div>`;

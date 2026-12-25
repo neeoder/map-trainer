@@ -139,6 +139,7 @@ kbd { position: absolute; right: 8px; bottom: 6px; font: inherit; font-size: 12p
 .tabs select { flex: 1; max-width: 260px; min-height: 44px; background: var(--raised); border: 0; }
 .tabs .space { flex: 1; }
 .under { position: absolute; left: 0; right: 0; bottom: 0; }
+.under .panel { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
 body:not(.moved) .zoom button[data-v=fit] { visibility: hidden; }
 @media (pointer: coarse) { kbd { display: none; } .zoom button[data-v=in], .zoom button[data-v=out] { display: none; } }

@@ -67,6 +67,12 @@ export function tappedName(id) {
   return null;
 }
 
+// ---- ready-made memory hints; everything works without them, so nothing waits for this file
+
+let hooks = {};
+export const loadHooks = () => keep('data/hooks.json').then((h) => { hooks = h; }, () => {});
+export const hookOf = (t, item) => { const h = hooks[`${t.id}:${item}`]; return h ? tr(...h) : ''; };
+
 // ---- flags
 
 const urls = new Map();

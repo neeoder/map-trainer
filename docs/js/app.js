@@ -1,5 +1,5 @@
 // Pages and navigation. The address after "#" says which page is open, so that "back" works everywhere.
-import { ui, tr, name, load, topics, topic, places, VIEWS, loadFlags, flag, answerOf, pairText, tappedName } from './data.js';
+import { ui, tr, name, load, topics, topic, places, VIEWS, loadFlags, loadHooks, hookOf, flag, answerOf, pairText, tappedName } from './data.js';
 import { MapView } from './map.js';
 import { Sitting, Test, Practice, level, isDue, passes, RECHECK_AFTER } from './learn.js';
 import { known } from './hints.js';
@@ -175,6 +175,8 @@ async function mapPage(id, viewId) {
     if (a) map.labels.push({ x: a[0], y: a[1], text: o ? name(o) : tappedName(raw), color: COLORS.accent, big: true });
     map.draw();
     document.getElementById('card').innerHTML = card(st, item, raw);
+    map.setInset({ ...map.inset, bottom: root.querySelector('.foot').offsetHeight + 8 });
+    if (a) { const [x, y] = map.toScreen(...a), f = map.free(); if (y > f.y + f.h - 24 || y < f.y + 20 || x < 24 || x > map.w - 24) map.fly({ ...map.cam, x: a[0], y: a[1] }, 300); }
   };
   map.onTap = (x, y) => {
     const raw = map.hit(x, y);
@@ -182,9 +184,9 @@ async function mapPage(id, viewId) {
     let item = st.items.includes(raw) || st.things[raw] ? raw : null;
     if (st.kind === 'cont') item = raw === 'RU~AS' ? 'AS' : raw === 'RU~EU' ? 'EU' : map.view.continents[raw];
     if (st.kind === 'set') item = st.items.filter((i) => st.things[i].set.includes(raw)).sort((p, q) => st.things[p].set.length - st.things[q].set.length)[0];
-    show({ item, id: raw });
+    show({ item, id: raw, on: st.id + v });
   };
-  if (chosen && (map.shapes.some((s) => s.id === chosen.id) || map.layer)) show(chosen); else chosen = null;
+  if (chosen?.on === st.id + v && (map.shapes.some((s) => s.id === chosen.id) || map.layer)) show(chosen); else chosen = null;
 }
 
 function card(t, item, raw) {
@@ -194,7 +196,8 @@ function card(t, item, raw) {
   const asks = t.kind === 'country' ? ['place', 'cap', 'flag', ...about.filter(isOn).map((x) => x.id)] : t.kind === 'state' ? topics.filter((x) => x.groups[0].view === t.groups[0].view && x.kind === 'state').map((x) => x.id) : [t.id];
   const states = asks.map((id) => { const l = level(store.facts[`${id}:${item}`]); return `<span><i class="${l}"></i>${name(topic(id))}: ${tr(...LEVELS[l])}</span>`; }).join('');
   const hooks = asks.map((id) => store.notes[`${id}:${item}`]).filter(Boolean).map((n) => `<p class="mine">${esc(n)}</p>`).join('');
-  return `<div class="flagrow">${t.kind === 'country' ? flag(item, 'large') : ''}<div><p class="sol">${esc(name(o))}${other(o)}</p>${o.cap ? `<p>${tr('Capital', 'Hauptstadt')}: ${esc(tr(...o.cap))}${other({ en: o.cap[0], de: o.cap[1] })}</p>` : ''}</div></div>${o.note ? `<p class="small">${esc(tr(...o.note))}</p>` : ''}${about.length ? `<dl>${about.map((x) => `<dt>${tr(...x.one)}</dt><dd>${esc(name(answerOf(x, item)))}</dd>`).join('')}</dl>` : ''}${hooks}<div class="legend">${states}</div>`;
+  const hints = asks.map((id) => [topic(id), hookOf(topic(id), item)]).filter((x) => x[1]).map(([x, h]) => (asks.length > 1 ? `<dt>${tr(...x.one)}</dt><dd>${esc(h)}</dd>` : `<p>${esc(h)}</p>`)).join('');
+  return `<div class="flagrow">${t.kind === 'country' ? flag(item, 'large') : ''}<div><p class="sol">${esc(name(o))}${other(o)}</p>${o.cap ? `<p>${tr('Capital', 'Hauptstadt')}: ${esc(tr(...o.cap))}${other({ en: o.cap[0], de: o.cap[1] })}</p>` : ''}</div></div>${o.note ? `<p class="small">${esc(tr(...o.note))}</p>` : ''}${about.length ? `<dl>${about.map((x) => `<dt>${tr(...x.one)}</dt><dd>${esc(name(answerOf(x, item)))}</dd>`).join('')}</dl>` : ''}${hints ? (asks.length > 1 ? `<dl>${hints}</dl>` : hints) : ''}${hooks}<div class="legend">${states}</div>`;
 }
 
 // ---- starting and ending
@@ -260,5 +263,6 @@ addEventListener('pagehide', save);
 
 ui.lang = store.lang; document.documentElement.lang = ui.lang;
 load().then(route, fail);
+loadHooks();
 if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.trainer = { map, store, topics, get quiz() { return quiz; }, typing }; // for tests in the console

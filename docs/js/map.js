@@ -234,9 +234,11 @@ export class MapView {
     const { g, cam, colors: c, dpr } = this, f = this.free();
     const ox = f.x + f.w / 2 - cam.x * cam.k, oy = f.y + f.h / 2 - cam.y * cam.k, px = 1 / cam.k;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = this.sphere ? c.space : c.sea; g.fillRect(0, 0, this.w, this.h);
+    const edge = this.view.clip, open = !this.sphere && edge[0] > -1000; // the map of the USA is a drawing of its own, nothing is cut off there
+    g.fillStyle = open ? c.sea : c.space; g.fillRect(0, 0, this.w, this.h);
     g.setTransform(dpr * cam.k, 0, 0, dpr * cam.k, dpr * ox, dpr * oy);
-    if (this.sphere) { g.fillStyle = c.sea; g.fill(this.sphere); }
+    g.fillStyle = c.sea; // around it lies nothing, so that cut-off land doesn't seem to end in open water
+    if (this.sphere) g.fill(this.sphere); else if (!open) g.fillRect(edge[0], edge[1], edge[2] - edge[0], edge[3] - edge[1]);
     const see = [-ox / cam.k, -oy / cam.k, (this.w - ox) / cam.k, (this.h - oy) / cam.k];
     const visible = (s) => s.box[0] < see[2] && s.box[2] > see[0] && s.box[1] < see[3] && s.box[3] > see[1];
     g.lineJoin = 'round';
@@ -313,8 +315,9 @@ export class MapView {
     g.font = `600 ${big ? 16 : 14}px Geist, system-ui, sans-serif`;
     const w = g.measureText(text).width + 18, h = big ? 30 : 26;
     const lx = Math.max(f.x + 6, Math.min(f.x + f.w - w - 6, sx - w / 2));
-    let ly = sy - h - 13; if (ly < f.y + 4) ly = sy + 13;
-    if (soft && this.placed.some((b) => lx < b[0] + b[2] && b[0] < lx + w && ly < b[1] + b[3] && b[1] < ly + h)) return;
+    const taken = (y) => this.placed.some((b) => lx < b[0] + b[2] && b[0] < lx + w && y < b[1] + b[3] && b[1] < y + h);
+    let ly = sy - h - 13; if (ly < f.y + 4 || (taken(ly) && !taken(sy + 13))) ly = sy + 13;
+    if (soft && taken(ly)) return;
     this.placed.push([lx, ly, w, h]);
     g.beginPath(); g.roundRect(lx, ly, w, h, 8); g.fillStyle = c.tag; g.fill(); g.strokeStyle = color; g.lineWidth = 1.5; g.stroke();
     g.fillStyle = color; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(text, lx + 9, ly + h / 2 + 0.5);
