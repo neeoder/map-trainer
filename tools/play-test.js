@@ -10,14 +10,15 @@ const perf = performance.now.bind(performance), date = Date.now.bind(Date), medi
 let skew = 0;
 performance.now = () => perf() + skew; Date.now = () => date() + skew;
 window.matchMedia = (q) => (q.includes('reduced-motion') ? { matches: true } : media(q)); // no camera flights, so that everything can be checked at once
-Element.prototype.setPointerCapture = () => {};
+const capture = Element.prototype.setPointerCapture;
+Element.prototype.setPointerCapture = function (id) { try { capture.call(this, id); } catch { /* a scripted event: there is no such pointer */ } }; // real ones are still captured
 export const later = (ms) => { skew += ms; };
 let lines = 0; // how many lines about directions were compared on the globe
 
 const { store, save, reset } = await import('/js/store.js');
 const { apart } = await import('/js/globe.js');
 const { answerOf, name, thing, ui, pairText } = await import('/js/data.js');
-const { anchorOf, partsOf, beside, onGlobe } = await import('/js/quiz.js');
+const { anchorOf, partsOf, beside, onGlobe, globeKey } = await import('/js/quiz.js');
 const { difference, known } = await import('/js/hints.js');
 export const problems = [];
 const errors = []; addEventListener('error', (e) => errors.push(e.message)); addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
@@ -40,6 +41,20 @@ function turnTo(p) {
     if (Math.abs(left) > 20 && apart([map.cam.x, map.cam.y], p) > was + 0.01) bad('dragging turns the globe the wrong way');
   }
   return bad('the globe cannot be turned to the place');
+}
+/** Whether a colour can be seen at a place on the map, or right beside it. */
+export function shows([x, y], color, reach = 5) {
+  const { g, dpr } = trainer.map, want = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)), d = Math.round(2 * reach * dpr), { data } = g.getImageData(Math.round((x - reach) * dpr), Math.round((y - reach) * dpr), d, d);
+  for (let i = 0; i < data.length; i += 4) if (Math.hypot(data[i] - want[0], data[i + 1] - want[1], data[i + 2] - want[2]) < 54) return true; // a sea that is not highlighted lets 15 % of the map through (48); the lines between highlighted seas are 58 away
+  return false;
+}
+/** Whether a tiny place has the ring that marks it. */
+const ringed = ([x, y], color) => [...Array(12)].filter((_, i) => shows([x + 10 * Math.cos((i * Math.PI) / 6), y + 10 * Math.sin((i * Math.PI) / 6)], color, 1.5)).length > 8;
+/** Whether the outline of an area on the map is drawn in a colour: most of what can be seen of it has to show it. */
+function outlined(id, color) {
+  const { map } = trainer, f = map.free(), all = map.layer.shapes.filter((s) => s.id === id).flatMap((s) => s.rings ?? []).flatMap((r) => { const p = []; for (let i = 0; i < r.length; i += 2) p.push(map.toScreen(r[i], r[i + 1])); return p; });
+  const seen = all.filter(([x, y]) => x > f.x + 4 && x < f.x + f.w - 4 && y > f.y + 4 && y < f.y + f.h - 4), some = seen.filter((_, i) => i % Math.ceil(seen.length / 40) === 0);
+  return some.length > 0 && some.filter((p) => shows(p, color, 2)).length > some.length * 0.6;
 }
 const press = (sel) => { const b = $(sel); if (!b) return bad(`no button ${sel}`); b.click(); return true; };
 const key = (e, k) => e.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
@@ -75,7 +90,7 @@ export function answer(right) {
   look();
   if (quiz.phase === 'mixup') { press('[data-do=go]'); return 'mixup'; }
   if (q.form === 'tap') {
-    if (t.kind === 'cont' && onGlobe(t)) turnTo(anchorOf(map, t, q.item));
+    if (onGlobe(t) && (t.kind === 'cont' || (t.under && t.group.get(q.item).view === 'world'))) turnTo(anchorOf(map, t, q.item));
     if (!!map.view.globe !== onGlobe(t)) bad('the wrong kind of map');
     if (!sight(at())) bad('the place is not in sight');
     if (right) tap(t.kind === 'set' ? map.toScreen(...map.anchor(t.things[q.item].set[0])) : at()); // the middle of a region may lie outside of it
@@ -130,9 +145,9 @@ const start = async (id, form, items) => { // practice, but with a fixed list of
   await quiz.next();
 };
 
-/** `globe`: also the countries on the globe. The continents are there anyway. */
+/** `globe`: also the seas and the countries on the globe. The continents are there anyway. */
 export async function everything(lang, { only = null, naming = 'type', globe = false } = {}) {
-  Object.assign(store, { lang, naming, voice: false, globe: { cont: true, other: globe } }); ui.lang = lang; save();
+  Object.assign(store, { lang, naming, voice: false, globe: { cont: true, other: globe, sea: globe } }); ui.lang = lang; save();
   const t0 = perf(); let n = 0; const inside = [];
   for (const t of trainer.topics) {
     if (only && !only.includes(t.id)) continue;
@@ -197,14 +212,27 @@ export async function finalTest(id, region = 'all', { skill = 0.8, lang = 'de' }
   return { questions: n, wrong, page: location.hash, result: $('.sheet')?.innerText.slice(0, 300), problems: problems.length };
 }
 
-/** Every page, and "Look around" for every topic and section: is the map section centred, and does a tap show its card? */
-export async function pages(lang, { topics = trainer.topics } = {}) {
-  store.lang = ui.lang = lang; save();
+/** Every page, and "Look around" for every topic and section: is the map section centred, and does a tap show its card? Also the button for the globe
+    and the switch that highlights everything. `globe` and `lit`: how they stand meanwhile. */
+export async function pages(lang, { topics = trainer.topics, globe = false, lit = false } = {}) {
+  Object.assign(store, { lang, lit, globe: { cont: globe, other: globe, sea: globe } }); ui.lang = lang; save();
   const { map } = trainer, open = async (h, ms = 50) => { location.hash = h; await wait(ms); where = `${lang} ${innerWidth} ${h}`; n++; };
   let n = 0, taps = 0, hidden = 0;
-  for (const h of ['#', '#stats', '#settings', '#move', ...topics.map((t) => `#topic/${t.id}`)]) { await open(h); look(); }
+  for (const h of ['#stats', '#', '#order', '#settings', '#move', ...topics.map((t) => `#topic/${t.id}`)]) {
+    await open(h); look();
+    const t = topics.find((x) => h === `#topic/${x.id}`), b = $('.page > .view');
+    if (t && !!b !== !!globeKey(t)) bad('the button for the globe is missing, or there without a reason');
+    if (!b) continue;
+    await wait(80); const was = !!map.view.globe; b.click(); await wait(130);
+    for (let i = 0; i < 40 && !!map.view.globe === was; i++) await wait(25); // the globe is loaded when it is needed for the first time
+    if (!!map.view.globe === was) bad('the button does not change the map behind the page');
+    press('.page > .view'); await wait(30);
+  }
   for (const t of topics) {
     await open(`#map/${t.id}`, 130);
+    if (!!$('.tools .view') !== !!globeKey(t)) bad('the button for the globe is missing, or there without a reason');
+    if ($('.tools .view')) for (let i = 0; i < 2; i++) { const was = !!map.view.globe; press('.tools .view'); await wait(130); if (!!map.view.globe === was) bad('the button does not change the map'); look(); }
+    for (let i = 0; i < 2; i++) { const was = !!map.lit; press('[data-do=lit]'); await wait(20); if (!!map.lit === was || !!$('#card .legend') === !was) bad('the switch does not highlight everything'); }
     const views = $$('[data-change=view] option').map((o) => o.value);
     for (const v of views.length ? views : [null]) {
       if (v) await open(`#map/${t.id}/${v}`, 130);
@@ -213,20 +241,22 @@ export async function pages(lang, { topics = trainer.topics } = {}) {
       const [[x0, y0], [x1, y1]] = map.view.globe ? [[mid[0] - k, mid[1] - k], [mid[0] + k, mid[1] + k]] : [map.toScreen(b[0], b[1]), map.toScreen(b[2], b[3])];
       if (Math.max((x1 - x0) / f.w, (y1 - y0) / f.h) < 0.8) bad('the section fills only a small part of the map');
       if (Math.abs((x0 + x1) / 2 - f.x - f.w / 2) > f.w * 0.08 || Math.abs((y0 + y1) / 2 - f.y - f.h / 2) > f.h * 0.08) bad('the section is not in the middle');
-      const st = (t.kind === 'country' && topics.find((x) => x.id === `st-${v}`)) || t;
+      const st = (t.kind === 'country' && topics.find((x) => x.id === `st-${v}`)) || t, home = map.lastFrame;
+      if (lit) for (const i of st.items) if (anchorOf(map, st, i) && !partsOf(map, st, i).every((p) => map.paint.has(p))) bad(`${i} is not highlighted`);
       const spot = (i) => (st.kind === 'set' ? map.anchor(st.things[i].set[0]) : anchorOf(map, st, i)), inside = ([x, y, facing = 1]) => facing > 0.3 && x > f.x + 6 && x < f.x + f.w - 6 && y > f.y + 6 && y < f.y + f.h - 6;
       const seen = st.items.filter((i) => { const a = spot(i); return a && inside(map.toScreen(...a)) && map.hit(...map.toScreen(...a)); });
       for (const i of new Set(seen.length ? [seen[0], seen[seen.length >> 1], seen.at(-1)] : [])) {
         if ($('#card h2, #card .flagrow, #card .sol')) { // close the card of the place before: tap the sea
           const g = map.free(), sea = [...Array(400)].map((_, k) => [g.x + 8 + ((k % 20) / 19) * (g.w - 16), g.y + 8 + (Math.floor(k / 20) / 19) * (g.h - 16)]).find((p) => !map.hit(...p) && document.elementFromPoint(...p) === $('#stage canvas'));
           if (sea) { tap(sea); if ($('#card .sol')) bad('a tap on the sea does not close the card'); }
-          map.fit(b, 0);
+          map.fit(home, 0);
         }
         const a = spot(i); if (!inside(map.toScreen(...a)) || document.elementFromPoint(...map.toScreen(...a)) !== $('#stage canvas')) { hidden++; continue; }
-        tap(map.toScreen(...a)); await wait(20); taps++;
+        tap(map.toScreen(...a)); await wait(20); taps++; map.render();
         const [x, y, facing = 1] = map.toScreen(...a), g = map.free();
         if (!$('#card b, #card strong, #card h2, #card .name') && !$('#card').innerText.trim()) bad(`${i}: no card`);
         if (facing < 0.05 || x < g.x || x > g.x + g.w || y < g.y || y > g.y + g.h) bad(`${i}: the place is behind the card`);
+        else if (st.layer && !shows([x, y], map.colors.accent, st.kind === 'dots' ? 9 : 5) && !ringed([x, y], map.colors.accent) && (lit || st.under || !outlined(i, map.colors.accent))) bad(`${i}: tapped, but not in colour`);
         look();
       }
     }

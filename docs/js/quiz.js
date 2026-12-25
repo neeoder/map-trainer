@@ -4,7 +4,7 @@ import { difference, known } from './hints.js';
 import { store, save } from './store.js';
 import { total, bar, countTime, countAnswer, uncount } from './count.js';
 import { prepare, middle } from './map.js';
-import { WHOLE, around, centre, outlineOf, wrap, mix } from './globe.js';
+import { WHOLE, around, centre, outlineOf, wrap, mix, prepareSeas } from './globe.js';
 import { speak, hush, canSpeak } from './voice.js';
 
 const DIRECT = 650; // ms until the next question follows a right answer
@@ -15,6 +15,7 @@ const ICON = {
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>', ok: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>', minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>', frame: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>', globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c-5 5-5 12 0 17M12 3.5c5 5 5 12 0 17"/></svg>', flat: '<svg viewBox="0 0 24 24"><path d="M3.5 6.5l5.7-2 5.6 2 5.7-2v13l-5.7 2-5.6-2-5.7 2zM9.2 4.5v13M14.8 6.5v13"/></svg>',
+  grip: '<svg viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/></svg>', up: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>', down: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
   say: '<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9.2a4 4 0 0 1 0 5.6M18 6.5a8 8 0 0 1 0 11"/></svg>',
 };
 export const icon = (n) => ICON[n].replace('<svg', '<svg class="ico" aria-hidden="true"');
@@ -32,10 +33,10 @@ export function covered(root, map, bottom) {
   return { top: (at('.ask') ?? at('.bar')).bottom + 4, bottom: bottom ?? map.h - at('.foot').top + 8, left: 0, right: 0 };
 }
 
-/** What can be asked on the globe as well: continents, and everything about countries. Each of the two remembers its own choice. */
-export const globeKey = (t) => (t.kind === 'cont' ? 'cont' : ['country', 'set', 'terr'].includes(t.kind) ? 'other' : null);
+/** What can be asked on the globe as well: continents, oceans and seas, and everything about countries. Each of the three remembers its own choice. */
+export const globeKey = (t) => (t.kind === 'cont' ? 'cont' : t.under ? 'sea' : ['country', 'set', 'terr'].includes(t.kind) ? 'other' : null);
 export const onGlobe = (t) => !!store.globe[globeKey(t)];
-const viewButton = (t) => { const now = onGlobe(t), text = now ? tr('Flat map', 'Flache Karte') : tr('Globe', 'Globus'); return globeKey(t) ? `<button class="round view" data-do="globe" aria-label="${text}" title="${text}">${icon(now ? 'flat' : 'globe')}</button>` : ''; };
+export const viewButton = (t) => { const key = globeKey(t), now = onGlobe(t), text = now ? tr('Flat map', 'Flache Karte') : tr('Globe', 'Globus'); return key ? `<button class="round view" data-do="globe" data-v="${key}" aria-label="${text}" title="${text}">${icon(now ? 'flat' : 'globe')}</button>` : ''; };
 
 /** Puts the map of a topic's group on the screen. The view "globe" has everything on it. */
 export async function showMap(map, topic, group) {
@@ -49,10 +50,18 @@ export async function showMap(map, topic, group) {
   if (topic.layer) {
     const file = await loadLayer(topic.layer);
     const data = file[group.view];
-    map.layer = topic.layer === 'city' ? { type: 'dots', items: data } : { type: topic.lines ? 'line' : 'area', under: topic.under, tone: topic.tone, shapes: (data.ready ??= prepare(data, !topic.lines)) };
+    if (topic.layer === 'city') map.layer = { type: 'dots', items: data };
+    else if (v.globe) { const seas = (data.ready ??= prepareSeas(data)); map.layer = { type: 'area', under: true, globe: seas, shapes: seas.shapes.filter((s) => !s.also) }; }
+    else {
+      const all = (data.ready ??= prepare(data, !topic.lines).sort((a, b) => b.area - a.area)), lines = file.open?.[group.view]; // the small ones on top
+      map.layer = { type: topic.lines ? 'line' : 'area', under: topic.under, tone: topic.tone, shapes: all.filter((s) => !s.also), extra: all.filter((s) => s.also), open: lines && (lines.path ??= prepare([{ id: 'open', r: lines }], false)[0].path) };
+    }
   }
   return v;
 }
+
+/** Where something has to be looked for on the whole globe: it doesn't turn by itself then, that would give the answer away. */
+const anywhere = (t, item) => t.kind === 'cont' || (t.under && t.group.get(item).view === 'world');
 
 /** Everything on the map that belongs to an item. */
 export function partsOf(map, topic, item) {
@@ -139,11 +148,10 @@ export class Quiz {
     this.root.querySelector('[data-do=globe]')?.focus({ preventScroll: true });
   }
 
-  /** The group's part of the map; for later questions wider, as long as the places stay large enough and far enough apart.
-      A continent has to be found on the whole globe: it doesn't turn by itself, that would give the answer away. */
+  /** The group's part of the map; for later questions wider, as long as the places stay large enough and far enough apart. */
   frame(v, group, q) {
     const { map } = this, t = q.topic, test = q.phase === 'test';
-    if (v.globe && t.kind === 'cont') return q.form === 'tap' ? WHOLE : [...anchorOf(map, t, q.item), 1, 1];
+    if (v.globe && anywhere(t, q.item)) return q.form === 'tap' ? WHOLE : [...anchorOf(map, t, q.item), 1, 1];
     if (t.id === 'nb') return this.around(q.item, t.set(q.item));
     const all = v.globe ? v.frames[group.view] : v.frames.all, tight = v.globe ? (v.frames[t.kind === 'country' ? group.id : `${t.id}/${group.id}`] ??= around(this.outline(group.items))) : group.frame ?? v.frames[group.id] ?? all;
     if (group.frame && !test) return tight;
@@ -298,7 +306,7 @@ export class Quiz {
     map.setInset(covered(this.root, map));
     if (pts.length === 2 && map.view.globe) {
       const [[ax, ay], [bx, by]] = pts, far = map.apart(...pts);
-      map.fly(map.target(q.topic.kind === 'cont' ? [wrap(ax + wrap(bx - ax) / 2), (ay + by) / 2, 1, 1] : around([...pts, ...both.flatMap(([i], n) => outlineOf(map, partsOf(map, q.topic, i), pts[n], Math.max(far, 0.04)))])), 380);
+      map.fly(map.target(q.topic.kind === 'cont' || q.topic.id === 'ocean' ? [wrap(ax + wrap(bx - ax) / 2), (ay + by) / 2, 1, 1] : around([...pts, ...both.flatMap(([i], n) => outlineOf(map, partsOf(map, q.topic, i), pts[n], Math.max(far, 0.04)))])), 380);
     } else if (pts.length === 2) {
       // both in full, but around each middle only as far as they are apart (Russia would need the whole map)
       const reach = Math.max(Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]), 400), f = [1e9, 1e9, -1e9, -1e9], shapes = map.layer ? map.layer.shapes ?? [] : map.shapes;
@@ -416,7 +424,7 @@ export class Quiz {
       return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr('What is its capital?', 'Wie heißt die Hauptstadt?') : esc(name(answerOf(t, q.item))))}`;
     }
     if (t.only) return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr(...t.ask) : phase === 'right' ? esc(name(answerOf(t, q.item))) : '')}`;
-    if (q.form === 'tap' || phase !== 'ask') return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? (!onGlobe(t) ? tr('Tap it on the map.', 'Tippe auf die Stelle in der Karte.') : t.kind === 'cont' ? tr('Turn the globe and tap it.', 'Dreh den Globus und tippe darauf.') : tr('Tap it on the globe.', 'Tippe auf die Stelle auf dem Globus.')) : owner(t, q.item))}`;
+    if (q.form === 'tap' || phase !== 'ask') return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? (!onGlobe(t) ? tr('Tap it on the map.', 'Tippe auf die Stelle in der Karte.') : anywhere(t, q.item) ? tr('Turn the globe and tap it.', 'Dreh den Globus und tippe darauf.') : tr('Tap it on the globe.', 'Tippe auf die Stelle auf dem Globus.')) : owner(t, q.item))}`;
     return `${head}<div class="big">${tr('What is this called?', 'Wie heißt das?')}</div>`;
   }
 

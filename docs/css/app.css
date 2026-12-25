@@ -43,10 +43,11 @@ h2 { font-size: 15px; font-weight: 600; color: var(--dim); }
 .round { width: 44px; padding: 0; display: grid; place-items: center; border-radius: 10px; flex: none; }
 
 /* ---- pages: a panel beside the map, on phones below it */
-.page { position: absolute; inset: 0 auto 0 0; width: 420px; overflow-y: auto; background: var(--panel); overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.page { --col: 420px; position: absolute; inset: 0 auto 0 0; width: var(--col); overflow-y: auto; background: var(--panel); overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .sheet { padding: 20px 22px calc(28px + env(safe-area-inset-bottom)); display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 26px; }
 .sheet > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sheet > header h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
+.page > .view { position: fixed; left: calc(var(--col) + 12px); top: calc(12px + env(safe-area-inset-top)); } /* belongs to the map beside the column */
 section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .next { font-size: 24px; font-weight: 650; letter-spacing: -.015em; line-height: 1.2; }
 .mins { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
@@ -63,6 +64,17 @@ section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .pair.off .open { color: var(--dim); }
 .pair.off .know { opacity: .4; }
 .sub { grid-column: 1 / -1; color: var(--dim); font-size: 14px; font-weight: 400; }
+/* the order of the topics */
+.order { display: grid; }
+.order h2 { padding: 18px 0 8px; }
+.order h2:first-child { padding-top: 0; }
+.item { display: grid; grid-template-columns: 44px minmax(0, 1fr) 40px 40px; align-items: center; min-height: 50px; border-top: 1px solid var(--line); font-weight: 500; user-select: none; -webkit-user-select: none; }
+.item.off span { color: var(--dim); }
+.item button { background: none; padding: 0; display: grid; place-items: center; color: var(--dim); height: 100%; border-radius: 8px; }
+.item button:hover { color: var(--accent); }
+.item .grip { justify-items: start; cursor: grab; touch-action: none; }
+.item.held { position: relative; z-index: 1; background: var(--raised); border-color: transparent; border-radius: 10px; box-shadow: 0 0 0 10px var(--raised), 0 10px 26px 8px rgb(0 0 0 / .5); }
+.item.held .grip { cursor: grabbing; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: -6px; }
 .line { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); }
 .line .num { color: var(--dim); font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -193,6 +205,8 @@ kbd { position: absolute; right: 8px; bottom: 6px; font: inherit; font-size: 12p
 .tabs { position: absolute; top: 0; left: 0; right: 0; background: var(--bg); padding: calc(8px + env(safe-area-inset-top)) 10px 8px; display: flex; gap: 8px; align-items: center; }
 .tabs select { flex: 1; max-width: 260px; min-height: 44px; background: var(--raised); border: 0; }
 .tabs .space { flex: 1; }
+.tools { display: flex; gap: 8px; flex: none; }
+.tools button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 .under { position: absolute; left: 0; right: 0; bottom: 0; }
 .under .panel { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
@@ -201,11 +215,13 @@ body:not(.moved) .zoom button[data-v=fit] { visibility: hidden; }
 @media (pointer: coarse), (max-width: 760px), (max-height: 520px) { .zoom button[data-v=in], .zoom button[data-v=out] { display: none; } } /* two fingers or the wheel do it; the buttons would cover places */
 @media (max-width: 760px) {
   .page { width: 100%; background: none; pointer-events: none !important; padding-top: 38vh; padding-top: 38dvh; }
+  .page > .view { position: absolute; left: auto; right: 10px; top: calc(38vh - 54px); top: calc(38dvh - 54px); pointer-events: auto; }
   .sheet { pointer-events: auto; background: var(--panel); border-radius: 18px 18px 0 0; min-height: 62vh; min-height: 62dvh; }
   .tabs .space { display: none; }
+  .tools { position: absolute; top: 100%; right: 10px; margin-top: 8px; }
   .tabs select { padding: 0 4px 0 10px; }
 }
-@media (min-width: 1100px) { .big { font-size: 32px; } .ask { padding-bottom: 18px; } .page { width: 460px; } }
+@media (min-width: 1100px) { .big { font-size: 32px; } .ask { padding-bottom: 18px; } .page { --col: 460px; } }
 @media (max-height: 520px) { .flag.large { --h: 58px; } .ask, .ask.withflag { min-height: 0; } }
 /* a phone held sideways: question and panel stand beside the map */
 @media (max-height: 520px) and (min-width: 600px) {

@@ -1,9 +1,11 @@
 // Progress and settings, kept in this browser. Also turns the progress into a short code and back.
+// `order` (only if it was changed): { section: [topic, ...] }.
 const KEY = 'map-trainer';
-const blank = () => ({ v: 1, lang: (globalThis.navigator?.language ?? 'en').startsWith('de') ? 'de' : 'en', minutes: 30, naming: 'auto', voice: false, on: {}, globe: { cont: true, other: false }, facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {} });
+const blank = () => ({ v: 1, lang: (globalThis.navigator?.language ?? 'en').startsWith('de') ? 'de' : 'en', minutes: 30, naming: 'auto', voice: false, on: {}, globe: { cont: true, other: false, sea: true }, lit: false, facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {} });
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } };
 
-export const store = Object.assign(blank(), read());
+const saved = read();
+export const store = Object.assign(blank(), saved, { globe: { ...blank().globe, ...saved.globe } });
 export let broken = false; // true if the browser refuses to store anything
 export function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); broken = false; } catch { broken = true; } }
 export function reset() { Object.assign(store, { facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {} }); save(); }

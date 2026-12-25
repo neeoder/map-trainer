@@ -9,16 +9,14 @@ import { topology } from 'topojson-server';
 import { presimplify, sphericalTriangleArea } from 'topojson-simplify';
 import { merge, mesh } from 'topojson-client';
 import { countryFeatures, capitals, read, VIEWS, CONTINENT_MIDDLE, LABEL } from './build-maps.mjs';
+import { EARTH as KM2, RAD, encodeArc, polygons, signed } from './globe-tools.mjs';
 import { GROUPS } from './content/countries.mjs';
 
-const KM2 = 6371 ** 2; // square kilometres per steradian
 const DETAIL = 60; // km²: smaller triangles are left out, for small countries much smaller ones stay
 const ISLAND = 40; // km²: smaller islands are left out, unless the country has little else
-const RAD = Math.PI / 180, same = (a, b) => a[0] === b[0] && a[1] === b[1];
+const same = (a, b) => a[0] === b[0] && a[1] === b[1];
 
-const polygons = (g) => (g.type === 'Polygon' ? [g.coordinates] : g.coordinates);
 const exact = (r) => { const out = []; for (const [x, y] of r) { const p = [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]; if (!out.length || !same(p, out.at(-1))) out.push(p); } if (!same(out[0], out.at(-1))) out.push(out[0].slice()); return out; };
-const signed = (r) => { let a = 0; for (let i = 1; i < r.length; i++) a += r[i - 1][0] * r[i][1] - r[i][0] * r[i - 1][1]; return a / 2; };
 const area = (r) => { let a = 0; for (let i = 1; i < r.length; i++) a += (r[i][0] - r[i - 1][0]) * RAD * (2 + Math.sin(r[i - 1][1] * RAD) + Math.sin(r[i][1] * RAD)); return Math.abs(a / 2) * KM2; }; // km², good enough for comparing
 const turned = (p) => p.map((r, i) => (signed(r) > 0 === (i === 0) ? r : r.slice().reverse()));
 const inside = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if (r[i][1] > y !== r[j][1] > y && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
@@ -104,8 +102,6 @@ for (const id in rings) rings[id] = rings[id].filter((r) => closed(r).length > 3
 
 // arcs that nobody uses any more are left out
 const used = new Map(), number = (a) => { const n = a < 0 ? ~a : a; if (!used.has(n)) used.set(n, used.size); return a < 0 ? ~used.get(n) : used.get(n); };
-const letters = (n) => { let v = n < 0 ? ~(n << 1) : n << 1, s = ''; while (v >= 32) { s += String.fromCharCode((32 | (v & 31)) + 63); v >>= 5; } return s + String.fromCharCode(v + 63); };
-const encode = (l) => { let px = 0, py = 0, s = ''; for (const [x, y] of l) { s += letters(x - px) + letters(y - py); px = x; py = y; } points += l.length; return s; };
 
 const two = (p) => p.map((v) => Math.round(v * 100) / 100);
 /** Part of the globe as [longitude, latitude, half the width, half the height], the last two in units of the radius. */
@@ -128,7 +124,7 @@ for (const c in CONTINENT_MIDDLE) out.labels[`c:${c}`] = CONTINENT_MIDDLE[c];
 for (const [id, xy] of capitals()) out.dots[id] = two(xy);
 for (const g of GROUPS) out.frames[g.id] = frame(g.frame);
 for (const id in VIEWS) if (VIEWS[id].box && !VIEWS[id].state) out.frames[id] = frame(VIEWS[id].box);
-out.arcs = [...used].sort((a, b) => a[1] - b[1]).map(([n]) => encode(arcs[n]));
+out.arcs = [...used].sort((a, b) => a[1] - b[1]).map(([n]) => { points += arcs[n].length; return encodeArc(arcs[n]); });
 
 const json = JSON.stringify(out);
 fs.writeFileSync(new URL('../docs/data/map-globe.json', import.meta.url), json);

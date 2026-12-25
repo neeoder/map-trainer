@@ -18,11 +18,14 @@ const CONTINENTS = {
   AN: { en: 'Antarctica', de: 'Antarktis', alt: ['Antarktika'] },
 };
 export const VIEWS = [
-  ['globe', 'Globe', 'Globus'], ['world', 'World', 'Welt'], ['europe', 'Europe', 'Europa'], ['asia', 'Asia', 'Asien'], ['africa', 'Africa', 'Afrika'],
+  ['world', 'World', 'Welt'], ['europe', 'Europe', 'Europa'], ['asia', 'Asia', 'Asien'], ['africa', 'Africa', 'Afrika'],
   ['namerica', 'North America', 'Nordamerika'], ['samerica', 'South America', 'Südamerika'], ['oceania', 'Oceania', 'Ozeanien'],
   ['DE', 'Germany', 'Deutschland'], ['AT', 'Austria', 'Österreich'], ['CH', 'Switzerland', 'Schweiz'], ['US', 'USA', 'USA'], ['CA', 'Canada', 'Kanada'],
   ['MX', 'Mexico', 'Mexiko'], ['BR', 'Brazil', 'Brasilien'], ['AU', 'Australia', 'Australien'], ['IN', 'India', 'Indien'],
 ].map(([id, en, de]) => ({ id, en, de, state: id.length === 2 }));
+
+/** Where the topics stand on the first page. */
+export const SECTIONS = [['', 'The world', 'Die Welt'], ['states', 'States', 'Bundesländer und Staaten'], ['more', 'More on the map', 'Noch mehr auf der Karte'], ['about', 'About the countries', 'Über die Länder']].map(([id, en, de]) => ({ id, en, de }));
 
 export let places = null;
 export const topics = [];
@@ -53,6 +56,15 @@ export async function load() {
   for (const [c, en, de] of [['DE', 'German state flags', 'Flaggen der Bundesländer'], ['US', 'US state flags', 'Flaggen der US-Bundesstaaten']]) add({ id: `fl-${c}`, kind: 'state', en, de, one: ['Flag', 'Flagge'], part: 'more', location: `st-${c}`, flag: `flags-${c}`, groups: topic(`st-${c}`).groups, things: states[c] });
   for (const x of extras) add({ ...x, part: 'more' });
   factTopics(about, p).forEach(add);
+}
+
+/** Puts the topics into an order of one's own: { section: [topic, ...] }. A topic that is not in it comes last in the section it was made for. */
+export function arrange(order = {}) {
+  topics.forEach((t, i) => { t.nth ??= i; });
+  const own = new Map(SECTIONS.flatMap((s, i) => (order[s.id] ?? []).map((id, j) => [id, [i, j]])));
+  const at = new Map(topics.map((t) => [t, own.get(t.id) ?? [SECTIONS.findIndex((s) => s.id === (t.part ?? '')), 1000 + t.nth]]));
+  for (const [t, [i]] of at) t.section = SECTIONS[i].id;
+  topics.sort((a, b) => at.get(a)[0] - at.get(b)[0] || at.get(a)[1] - at.get(b)[1]);
 }
 
 export const thing = (t, item) => t.things[item];

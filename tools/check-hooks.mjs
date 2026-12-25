@@ -18,8 +18,9 @@ for (const s of Object.values(places.states)) for (const o of s.items) name(o.id
 for (const t of extras) {
   for (const [i, o] of Object.entries(t.things)) name(t.kind === 'terr' ? i : `${t.id}:${i}`, o.en, o.de);
   if (!t.layer) continue;
-  for (const [v, items] of Object.entries(read(`layer-${t.layer}`))) for (const o of items) {
-    if (o.x !== undefined) { views[v].set(`${t.id}:${o.id}`, [o.x, o.y]); continue; }
+  for (const [v, items] of Object.entries(read(`layer-${t.layer}`)).filter(([v]) => views[v])) for (const o of items) { // not `open` and `globe`
+    if (o.also) continue;
+    if (o.at || o.x !== undefined) { views[v].set(`${t.id}:${o.id}`, o.at ?? [o.x, o.y]); continue; }
     let sx = 0, sy = 0, n = 0;
     for (const r of o.r) { let x = 0, y = 0; for (let i = 0; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; sx += x; sy += y; n++; } }
     if (n) views[v].set(`${t.id}:${o.id}`, [sx / n, sy / n]);

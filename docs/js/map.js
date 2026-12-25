@@ -30,7 +30,7 @@ export function prepare(raw, closed = true) {
     const path = new Path2D();
     for (const r of rings) { path.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) path.lineTo(r[i], r[i + 1]); if (closed) path.closePath(); }
     const areas = closed ? rings.map(areaOf) : [];
-    return { id: s.id.split('~')[0], part: s.id, ctx: !!s.ctx, rings, path, box: bounds(rings), area: areas.reduce((a, b) => a + b, 0), closed };
+    return { id: s.id.split('~')[0], part: s.id, ctx: !!s.ctx, also: !!s.also, at: s.at, rings, path, box: bounds(rings), area: areas.reduce((a, b) => a + b, 0), closed };
   });
 }
 
@@ -43,7 +43,8 @@ export class MapView {
     this.cam = { x: 5000, y: 3500, k: 0.05 };
     this.inset = { top: 0, right: 0, bottom: 0, left: 0 };
     this.shapes = []; this.lakes = []; this.layer = null; this.view = null;
-    this.paint = new Map(); // id -> { fill, stroke }
+    this.paint = new Map(); // id -> { fill, line }: its colour, and its outline if it is the place that matters
+    this.lit = null; // everything is highlighted: { id, split }, see light()
     this.marks = []; // { x, y, color, r } drawn on top
     this.labels = []; // { x, y, text, color, side }
     this.dots = null; // [{ id, x, y, color }]
@@ -85,7 +86,11 @@ export class MapView {
     return true;
   }
 
-  clearMarks() { this.paint.clear(); this.marks = []; this.labels = []; }
+  clearMarks() { this.paint.clear(); this.marks = []; this.labels = []; this.lit = null; }
+
+  /** All places of a topic are highlighted: also draws the borders between them where the map has none of its own. `split` tells
+      which place a part of the map belongs to (continents and regions), `id` stands for that division. */
+  light(id, split) { this.lit = { id, split }; this.draw(); }
 
   // ---- camera
 
@@ -117,10 +122,11 @@ export class MapView {
   /** Whether a place lies in a part of the map. */
   holds(f, p) { return this.view.globe ? globe.holds(f, p) : p[0] > f[0] && p[0] < f[2] && p[1] > f[1] && p[1] < f[3]; }
 
-  /** Brings a place into sight if it isn't: behind a panel, at the edge, or on the far side of the globe. */
+  /** Whether a place is in sight: not behind a panel, at the edge, or on the far side of the globe. */
+  sees(p) { const [x, y, facing = 1] = this.toScreen(...p), f = this.free(); return facing > 0.4 && x > f.x + 24 && x < f.x + f.w - 24 && y > f.y + 20 && y < f.y + f.h - 20; }
+  /** Brings a place into sight if it isn't. */
   bring(p, ms = 300) {
-    const [x, y, facing = 1] = this.toScreen(...p), f = this.free();
-    if (facing > 0.4 && x > f.x + 24 && x < f.x + f.w - 24 && y > f.y + 20 && y < f.y + f.h - 20) return;
+    if (this.sees(p)) return;
     const all = this.view.globe && this.cam.k < 1.3 * Math.min(this.w, this.h) / 2; // the whole globe stays whole beside the panel
     this.fly({ ...this.cam, x: p[0], y: p[1], ...(this.view.globe && { ox: 0, oy: 0 }), ...(all && { k: Math.min(this.cam.k, globe.whole(this)) }) }, ms);
   }
@@ -255,8 +261,8 @@ export class MapView {
   /** Which place is at this screen position? `wanted` gets the benefit of the doubt close to a border. */
   hit(sx, sy, wanted) {
     const round = this.view.globe, [x, y] = round ? [sx, sy] : this.toMap(sx, sy), k = round ? 1 : this.cam.k;
-    if (this.layer) return this.hitLayer(x, y, k, wanted);
     if (round && !globe.onDisc(this, sx, sy)) return null;
+    if (this.layer) return this.hitLayer(x, y, k, wanted);
     // from the globe everything is taken as it lies on the screen
     const shapes = round ? globe.spread(this) : this.shapes, anchor = (id) => { const a = this.anchor(id); if (!a || !round) return a; const p = this.toScreen(...a); return p[2] > 0 ? p : null; };
     // the wanted place gets every tap that can be meant for it, also where rings and borders overlap
@@ -291,13 +297,14 @@ export class MapView {
     const L = this.layer;
     if (L.type === 'dots') { let b = null, off = 99; for (const p of L.items) { const d = Math.hypot(p.x - x, p.y - y) * k; if (p.id === wanted) off = d; if (d < 26 && (!b || d < b.d)) b = { id: p.id, d }; } return off < 10 && off <= b.d + 4 ? wanted : b?.id ?? null; }
     if (L.type === 'line') { let b = null; for (const s of L.shapes) { const d = nearest(s, x, y, 22 / k) * k - (s.id === wanted ? 4 : 0); if (d < 18 && (!b || d < b.d)) b = { id: s.id, d }; } return b?.id ?? null; }
-    // areas may overlap: the smaller one wins, the wanted one always; beside them the nearest one counts
-    const small = (s) => Math.sqrt(s.area) * k < 30, w = wanted && L.shapes.find((s) => s.id === wanted);
+    // areas may overlap: the smaller one wins, the wanted one always; beside them the nearest one counts. `also`: seas that can be counted to the wanted ocean as well
+    const all = this.view.globe ? globe.spreadSeas(this) : [...L.shapes, ...(L.extra ?? [])], shapes = all.filter((s) => !s.also), mine = wanted ? all.filter((s) => s.id === wanted) : [], small = (s) => Math.sqrt(s.area) * k < 30;
     let b = null;
-    for (const s of L.shapes) if (contains(s, x, y)) { if (s === w) return wanted; if (!b || s.area < b.area) b = s; }
-    if (w) { const far = b ? Math.min(8, this.spare(b, k)) : small(w) ? 18 : 12; if (nearest(w, x, y, far / k) * k < far) return wanted; }
+    if (mine.some((s) => contains(s, x, y))) return wanted;
+    for (const s of shapes) if ((!b || s.area < b.area) && contains(s, x, y)) b = s;
+    for (const w of mine) { const far = b ? Math.min(8, this.spare(b, k)) : small(w) ? 18 : 12; if (nearest(w, x, y, far / k) * k < far) return wanted; }
     if (b) return b.id;
-    for (const s of L.shapes) if (small(s)) { const d = nearest(s, x, y, 18 / k) * k; if (d < 18 && (!b || d < b.d)) b = { id: s.id, d }; }
+    for (const s of shapes) if (small(s)) { const d = nearest(s, x, y, 18 / k) * k; if (d < 18 && (!b || d < b.d)) b = { id: s.id, d }; }
     return b?.id ?? null;
   }
 
@@ -312,7 +319,7 @@ export class MapView {
     const k = cam.k * dpr, x0 = (f.x + f.w / 2) * dpr - cam.x * k, y0 = (f.y + f.h / 2) * dpr - cam.y * k; // the corner of the map on the screen
     // the colours of a layer and of the two halves of Russia lie below something else, so they belong to the first picture
     const low = ([id]) => (this.layer && this.layer.type !== 'dots') || this.halves.has(id), paint = [...this.paint], below = paint.filter(low);
-    const key = (list) => list.map(([id, p]) => [id, p.fill, p.stroke, p.line]).join(), what = [this.view.id, w, h, key(below)].join(), top = key(paint);
+    const key = (list) => list.map(([id, p]) => [id, p.fill, p.line]).join(), what = [this.view.id, w, h, this.lit?.id, key(below)].join(), top = key(paint);
     let p = this.picture;
     const place = () => { const r = k / p.k, x = x0 - p.x * r, y = y0 - p.y * r; return r === 1 ? [r, Math.round(x), Math.round(y)] : [r, x, y]; };
     const good = ([r, x, y]) => x <= 0 && y <= 0 && x + p.canvas.width * r >= w && y + p.canvas.height * r >= h && (r === 1 || (moving && r > 0.7 && r < 1.4));
@@ -353,9 +360,9 @@ export class MapView {
     // what lies inside a coloured place and is drawn after it stays on top, like Lesotho in South Africa
     const inside = ({ box: a }) => own.some(({ box: b }) => a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3]);
     const shapes = paint.size ? this.shapes.filter((s) => { if (!paint.has(s.id) && !paint.has(s.part)) return inside(s); own.push(s); return true; }) : [];
-    if (!shapes.length) return;
     g.setTransform(k, 0, 0, k, x, y);
-    this.renderLand(g, shapes, this.dpr / k, paint);
+    if (shapes.length) this.renderLand(g, shapes, this.dpr / k, paint);
+    if (this.lit?.split) { g.strokeStyle = this.colors.seam; g.lineWidth = (2 * this.dpr) / k; g.lineCap = 'round'; g.stroke((this.view.seams ??= {})[this.lit.id] ??= seams(this.shapes, this.lit.split)); }
   }
 
   renderLand(g, shapes, px, paint) {
@@ -367,7 +374,7 @@ export class MapView {
       g.fill(s.path, 'evenodd');
       // the two halves of Russia: a line in their own colour closes the seam, the border comes from the neighbours, which are drawn later
       const half = s.part !== s.id;
-      g.strokeStyle = half ? p?.fill ?? c.land : p?.stroke ?? c.border; g.lineWidth = (half ? 1.8 : s.ctx ? 0.6 : 0.9) * px; g.stroke(s.path);
+      g.strokeStyle = half ? p?.fill ?? c.land : c.border; g.lineWidth = (half ? 1.8 : s.ctx ? 0.6 : 0.9) * px; g.stroke(s.path);
     }
     g.fillStyle = c.sea;
     for (const s of this.lakes) g.fill(s.path, 'evenodd');
@@ -384,24 +391,35 @@ export class MapView {
     for (const s of this.rings()) {
       const a = this.anchor(s.id); if (!a) continue;
       const [x, y, facing = 1] = this.toScreen(...a), p = this.paint.get(s.id); if (facing < 0.05) continue;
-      g.beginPath(); g.arc(x, y, p ? 10 : 8, 0, 7); g.fillStyle = p ? p.fill : c.ringFill; g.globalAlpha = p ? 0.45 : 1; g.fill(); g.globalAlpha = 1;
-      g.strokeStyle = p?.fill ?? c.ring; g.lineWidth = p ? 2.5 : 1.4; g.stroke();
+      this.ring(x, y, p, 8);
+    }
+    if (this.lit && !this.rings().length) for (const s of this.shapes) { // everything is highlighted, but no rings on the whole world: small dots show where the smallest places are
+      const p = this.paint.get(s.id); if (!p || Math.sqrt(s.area) * cam.k > 4) continue;
+      const a = this.anchor(s.id), [x, y, facing = 1] = a ? this.toScreen(...a) : [0, 0, 0]; if (facing < 0.05) continue;
+      g.beginPath(); g.arc(x, y, 3, 0, 7); g.fillStyle = p.fill; g.fill(); g.strokeStyle = c.border; g.lineWidth = 1; g.stroke();
     }
     if (this.layer?.type === 'area') for (const s of this.layer.shapes) { // coloured, but too small to see
       const p = this.paint.get(s.id); if (!p || Math.sqrt(s.area) * cam.k > 12) continue;
-      const [x, y] = this.toScreen(...middle(s));
-      g.beginPath(); g.arc(x, y, 10, 0, 7); g.fillStyle = p.fill; g.globalAlpha = 0.4; g.fill(); g.globalAlpha = 1; g.strokeStyle = p.fill; g.lineWidth = 2.5; g.stroke();
+      const [x, y, facing = 1] = this.toScreen(...middle(s));
+      if (facing > 0.05) this.ring(x, y, p, 7);
     }
     const dots = this.layer?.type === 'dots' ? this.layer.items : this.dots;
     if (dots) for (const d of dots) {
-      const p = this.paint.get(d.id);
+      const p = this.paint.get(d.id), own = p?.line && p.line !== p.fill;
       const [x, y, facing = 1] = this.toScreen(d.x, d.y); if (facing < 0.05 || x < -9 || y < -9 || x > this.w + 9 || y > this.h + 9) continue;
-      g.beginPath(); g.arc(x, y, p ? 7.5 : 4.5, 0, 7); g.fillStyle = p?.fill ?? c.dot; g.fill(); g.strokeStyle = c.border; g.lineWidth = 1.2; g.stroke();
+      g.beginPath(); g.arc(x, y, !p ? 4.5 : this.lit && !p.line ? 5.5 : 7.5, 0, 7); g.fillStyle = p?.fill ?? c.dot; g.fill(); g.strokeStyle = own ? p.line : c.border; g.lineWidth = own ? 3 : 1.2; g.stroke();
     }
-    for (const m of this.marks) { const [x, y, facing = 1] = this.toScreen(m.x, m.y); if (facing < 0.05) continue; g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fillStyle = m.color; g.fill(); g.strokeStyle = c.border; g.lineWidth = 2; g.stroke(); }
+    for (const m of this.marks) { const [x, y, facing = 1] = this.toScreen(m.x, m.y); if (facing < 0.05) continue; g.beginPath(); g.arc(x, y, m.r ?? 4.5, 0, 7); g.fillStyle = m.color; g.fill(); g.strokeStyle = c.border; g.lineWidth = m.r ? 1 : 2; g.stroke(); }
     if (this.pulse) this.glow();
     this.placed = [];
     for (const l of this.labels) this.label(l);
+  }
+
+  /** Around a place that is too small to see. */
+  ring(x, y, p, r) {
+    const { g, colors: c } = this, much = p && (!this.lit || p.line);
+    g.beginPath(); g.arc(x, y, much ? 10 : r, 0, 7); g.fillStyle = p?.fill ?? p?.line ?? c.ringFill; g.globalAlpha = p ? 0.45 : 1; g.fill(); g.globalAlpha = 1;
+    g.strokeStyle = p?.line ?? p?.fill ?? c.ring; g.lineWidth = much ? 2.5 : 1.4; g.stroke();
   }
 
   /** A breathing outline around the right place after a miss. */
@@ -421,16 +439,23 @@ export class MapView {
   }
 
   renderLayer(g, L, visible, px, paint) {
-    const c = this.colors;
+    const c = this.colors, lit = !!this.lit;
     if (L.type === 'dots') return;
-    for (const s of L.shapes) {
-      if (!visible(s)) continue;
-      const p = paint.get(s.id);
-      if (L.type === 'line') { g.strokeStyle = p?.fill ?? c.river; g.lineWidth = (p ? 4 : 1.7) * px; g.lineCap = 'round'; g.stroke(s.path); continue; }
-      if (!p && L.under) continue;
-      g.globalAlpha = L.under ? 0.85 : p ? 0.75 : 1; g.fillStyle = p?.fill ?? (L.tone === 'water' ? c.river : c.relief); g.fill(s.path, 'evenodd'); g.globalAlpha = 1;
-      if (Math.sqrt(s.area) < 16 * px && (p || !L.under)) { g.strokeStyle = g.fillStyle; g.lineWidth = 4 * px; g.stroke(s.path); }
+    if (L.type === 'line') { // the coloured ones on top, the one that matters last
+      const rank = (s) => { const p = paint.get(s.id); return p ? (p.line ? 2 : 1) : 0; };
+      g.lineCap = 'round';
+      for (const s of L.shapes.filter(visible).sort((a, b) => rank(a) - rank(b))) { const p = paint.get(s.id); g.strokeStyle = p?.line ?? p?.fill ?? c.river; g.lineWidth = (!p ? 1.7 : p.line ? 4.8 : lit ? 2.6 : 4) * px; g.stroke(s.path); }
+      return;
     }
+    for (const s of lit ? [...L.shapes].sort((a, b) => !!paint.get(a.id)?.line - !!paint.get(b.id)?.line) : L.shapes) { // everything highlighted: the chosen one hides the smaller ones in it
+      const p = paint.get(s.id);
+      if (!visible(s) || (!p && L.under)) continue;
+      g.globalAlpha = !p?.fill || (lit && (L.under || p.line)) ? 1 : L.under ? 0.85 : 0.75; g.fillStyle = p?.fill ?? (L.tone === 'water' ? c.river : c.relief); g.fill(s.path, 'evenodd'); g.globalAlpha = 1;
+      if (Math.sqrt(s.area) < 16 * px && (p || !L.under)) { g.strokeStyle = g.fillStyle; g.lineWidth = 4 * px; g.stroke(s.path); }
+      const line = !L.under && ((p?.line !== p?.fill && p?.line) || (lit && p && c.accent));
+      if (line) { g.strokeStyle = line; g.lineWidth = (p.line ? 2.4 : 1.2) * px; g.stroke(s.path); }
+    }
+    if (lit && L.open) { g.strokeStyle = c.seam; g.lineWidth = 1.6 * px; g.lineCap = 'round'; g.stroke(L.open); }
   }
 
   /** Above the place, below it, or moved sideways, wherever no other label is. `soft`: left out if there is no room. */
@@ -451,8 +476,22 @@ export class MapView {
   }
 }
 
+/** The borders between parts of the map that belong to different places, one line for each border. */
+const seams = (shapes, split) => {
+  const edges = new Map(), path = new Path2D();
+  for (const s of shapes) {
+    const mine = split(s.part) ?? '';
+    for (const r of s.rings) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+      const a = r[j] * 65536 + r[j + 1], b = r[i] * 65536 + r[i + 1], key = a < b ? `${a} ${b}` : `${b} ${a}`, other = edges.get(key);
+      if (other === undefined) edges.set(key, mine); else if (other !== mine) { path.moveTo(r[j], r[j + 1]); path.lineTo(r[i], r[i + 1]); }
+    }
+  }
+  return path;
+};
+
 /** A point that lies on the shape: halfway along a line, in the widest part of an area at the height of its middle. */
 export const middle = (s) => {
+  if (s.at) return s.at;
   const r = s.rings.reduce((a, b) => (b.length > a.length ? b : a));
   if (!s.closed) { const i = (r.length >> 2) * 2; return [r[i], r[i + 1]]; }
   let x = 0, y = 0; for (let i = 0; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; }
@@ -470,6 +509,6 @@ const nearest = (s, x, y, max) => {
 };
 const border = (s, x, y) => {
   let d = Infinity;
-  for (const r of s.rings) for (let i = 2; i < r.length; i += 2) { const q = segDist(x, y, r[i - 2], r[i - 1], r[i], r[i + 1]); if (q < d) d = q; }
+  for (const r of s.edge ?? s.rings) for (let i = 2; i < r.length; i += 2) { const q = segDist(x, y, r[i - 2], r[i - 1], r[i], r[i + 1]); if (q < d) d = q; }
   return d;
 };

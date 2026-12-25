@@ -51,8 +51,8 @@ function collect(projection, geometry) {
   };
   const stream = projection.stream(sink);
   const sendLine = (l, closed) => { stream.lineStart(); for (let i = 0; i < l.length - (closed ? 1 : 0); i++) stream.point(l[i][0], l[i][1]); stream.lineEnd(); };
-  if (geometry.type.endsWith('Polygon')) {
-    for (const p of rewound(geometry).coordinates) { stream.polygonStart(); for (const r of p) sendLine(r, true); stream.polygonEnd(); }
+  if (geometry.type.endsWith('Polygon') || geometry.type === 'Rings') { // rings: one area whose inside lies on their right, as d3 wants it
+    for (const p of geometry.type === 'Rings' ? [geometry.coordinates] : rewound(geometry).coordinates) { stream.polygonStart(); for (const r of p) sendLine(r, true); stream.polygonEnd(); }
     for (const l of lines) if (l[0][0] !== l.at(-1)[0] || l[0][1] !== l.at(-1)[1]) l.push(l[0].slice());
   } else for (const l of geometry.type === 'LineString' ? [geometry.coordinates] : geometry.coordinates) sendLine(l, false);
   return lines;

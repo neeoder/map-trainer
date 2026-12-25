@@ -103,10 +103,10 @@ const PLACES = {
   'US-KS US-NE': ['Nebraska lies above Kansas.', 'Nebraska liegt über Kansas.'],
   'CH-NW CH-OW': ['Nidwalden lies at the lake in the north, Obwalden behind it.', 'Nidwalden liegt im Norden am See, Obwalden dahinter.'],
   'CH-AI CH-AR': ['Ausserrhoden lies around the north of Innerrhoden.', 'Ausserrhoden liegt außen herum im Norden, Innerrhoden innen im Süden.'],
-  'atlanticocean pacificocean': ['The Atlantic lies between America and Europe with Africa, the Pacific between Asia and America. This map cuts it in two at the edges.', 'Der Atlantik liegt zwischen Amerika und Europa mit Afrika, der Pazifik zwischen Asien und Amerika. Diese Karte teilt ihn an den Rändern.'],
+  'atlanticocean pacificocean': ['The Atlantic lies between America and Europe with Africa, the Pacific between Asia and America. A flat map cuts it in two at the edges.', 'Der Atlantik liegt zwischen Amerika und Europa mit Afrika, der Pazifik zwischen Asien und Amerika. Eine flache Karte teilt ihn an den Rändern.'],
   'indianocean pacificocean': ['The Indian Ocean lies between Africa and Australia, the Pacific between Australia and America.', 'Der Indische Ozean liegt zwischen Afrika und Australien, der Pazifik zwischen Australien und Amerika.'],
-  'arcticocean pacificocean': ['The Arctic Ocean lies around the North Pole at the top of the map, the Pacific at its left and right edge.', 'Der Arktische Ozean liegt rund um den Nordpol oben auf der Karte, der Pazifik an ihrem linken und rechten Rand.'],
-  'pacificocean southernocean': ['The Southern Ocean is the ring around Antarctica. The Pacific lies north of it, at the left and right edge of the map.', 'Der Südliche Ozean ist der Ring um die Antarktis. Der Pazifik liegt nördlich davon, am linken und rechten Rand der Karte.'],
+  'arcticocean pacificocean': ['The Arctic Ocean lies around the North Pole, the Pacific south of it between Asia and America.', 'Der Arktische Ozean liegt rund um den Nordpol, der Pazifik südlich davon zwischen Asien und Amerika.'],
+  'pacificocean southernocean': ['The Southern Ocean is the ring around Antarctica. The Pacific lies north of it, between Australia and America.', 'Der Südliche Ozean ist der Ring um die Antarktis. Der Pazifik liegt nördlich davon, zwischen Australien und Amerika.'],
   'AT-3 AT-4': ['Upper Austria lies upstream on the Danube, in the west.', 'Oberösterreich liegt donauaufwärts, also im Westen.'],
 };
 

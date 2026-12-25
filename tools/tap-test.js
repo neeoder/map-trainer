@@ -18,7 +18,7 @@ export async function run({ only = null, phase = 'new', globe = false, inset = {
       const seen = (p) => (p[2] ?? 1) > 0.15 && p[0] > 4 && p[0] < map.w - 4 && p[1] > inset.top && p[1] < map.h - inset.bottom;
       const same = (a, b) => { const x = new Set(partsOf(map, t, a)); return partsOf(map, t, b).some((i) => x.has(i)); };
       const hit = (p, w) => {
-        const id = map.hit(...p, t.kind === 'set' || t.kind === 'cont' ? undefined : w);
+        const id = map.hit(p[0], p[1], t.kind === 'set' || t.kind === 'cont' ? undefined : w);
         if (t.kind === 'cont') return (id === 'RU~AS' ? 'AS' : id === 'RU~EU' ? 'EU' : map.view.continents[id]) === w ? w : id;
         if (t.kind === 'set') return t.things[w].set.includes(id) || t.things[w].also?.includes(id) ? w : id;
         return id;
