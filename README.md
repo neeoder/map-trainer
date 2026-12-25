@@ -3,9 +3,10 @@
 Learn to point out and name countries, capitals, flags and states on the map: <https://neeoder.github.io/map-trainer/>
 
 - Continents, 197 countries, their capitals and flags, and the states of Germany, Austria, Switzerland, the USA, Canada, Mexico, Brazil, Australia and India
+- More topics to switch on: seas and oceans, regions, cities, mountains and deserts, rivers, islands, lakes, territories, neighbours, who is in the EU and NATO and pays in euros, languages, currencies and population
 - Every name in English or German, switchable at any time; typed answers count in both languages
-- **Learn** decides what to ask next: a new place needs three right answers with growing gaps, and is checked again in later sittings. Places you mix up are trained side by side.
-- Free practice, a final test, and a map that shows what you know
+- **Learn** decides what to ask next: a new place needs three right answers with growing gaps, and is checked again in later sittings. Places you mix up are trained side by side. After a miss it shows how to tell the two apart and gives a memory hint.
+- Free practice, a final test, filling an empty map from memory, and a map that shows what you know
 - Works on phones and offline. Your progress stays on your device and can be moved by QR code or link.
 
 ## How it is made
@@ -17,9 +18,14 @@ cd tools
 npm ci --ignore-scripts
 node serve.mjs            # try the site on http://localhost:8796
 node test-learn.mjs       # simulated learner
+node test-link.mjs        # progress to link and back
 node check-answers.mjs    # typed names in both languages
+node check-hooks.mjs      # directions in the memory hints
+node play-firefox.mjs     # answers every question and opens every page in Firefox
 node build-site.mjs       # after every change: offline list and version
 ```
+
+`play-test.js` is the robot behind the last test. It also runs in the console of any browser: `const P = await import('/tools/play-test.js'); await P.everything('en')`.
 
 To rebuild the maps, put the GeoJSON files named in `build-maps.mjs` from [natural-earth-vector](https://github.com/nvkelso/natural-earth-vector) into `tools/sources/<name>/<name>.geojson`. Then run `node build-maps.mjs <view> ...`, `node build-places.mjs` and `node check-names.mjs`.
 

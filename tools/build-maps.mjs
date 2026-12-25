@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { geoAzimuthalEqualArea, geoEqualEarth, geoAlbersUsa, geoArea } from 'd3-geo';
 import { topology } from 'topojson-server';
 import { presimplify, simplify } from 'topojson-simplify';
-import { feature as topoFeature } from 'topojson-client';
+import { feature as topoFeature, merge } from 'topojson-client';
 import { parseCountries, GROUPS, CAPITAL_COORDS } from './content/countries.mjs';
 import { STATE_VIEWS, stateItems, stateGroups } from './content/states.mjs';
 
@@ -199,7 +199,11 @@ function buildView(id) {
       // Russia lies on two continents: split it along its regions at the Urals
       const asian = new Set(['Urals', 'Siberian', 'Far Eastern']);
       const ru = read('ne_10m_admin_1_states_provinces_lakes').filter((f) => f.properties.iso_a2 === 'RU' && f.geometry);
-      feats = all.filter((c) => c.id !== 'RU').concat(ru.map((f) => ({ id: asian.has(f.properties.region) ? 'RU~AS' : 'RU~EU', geometry: f.geometry })));
+      const half = (id, asia) => { // one outline without the borders of the regions, which would show as thin lines
+        const t = topology({ all: { type: 'GeometryCollection', geometries: ru.filter((f) => asian.has(f.properties.region) === asia).map((f) => f.geometry) } });
+        return { id, geometry: merge(t, t.objects.all.geometries) };
+      };
+      feats = [half('RU~AS', true), half('RU~EU', false), ...all.filter((c) => c.id !== 'RU')]; // first, so that the neighbours draw the border on top
       out.continents = {};
       for (const c of all) if (c.continent) out.continents[c.id] = c.continent;
       const middle = { EU: [18, 51], AS: [92, 42], AF: [19, 6], NA: [-101, 46], SA: [-60, -13], OC: [134, -25], AN: [40, -79] };

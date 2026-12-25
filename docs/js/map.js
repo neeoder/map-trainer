@@ -259,8 +259,9 @@ export class MapView {
       const p = this.paint.get(s.id) ?? this.paint.get(s.part);
       g.fillStyle = p?.fill ?? (s.ctx ? c.context : c.land);
       g.fill(s.path, 'evenodd');
-      if (s.part !== s.id && p) continue;
-      g.strokeStyle = p?.stroke ?? (s.part !== s.id ? p?.fill ?? c.land : c.border); g.lineWidth = (s.ctx ? 0.6 : 0.9) * px; g.stroke(s.path);
+      // the two halves of Russia: a line in their own colour closes the seam, the border comes from the neighbours, which are drawn later
+      const half = s.part !== s.id;
+      g.strokeStyle = half ? p?.fill ?? c.land : p?.stroke ?? c.border; g.lineWidth = (half ? 1.8 : s.ctx ? 0.6 : 0.9) * px; g.stroke(s.path);
     }
     g.fillStyle = c.sea;
     for (const s of this.lakes) g.fill(s.path, 'evenodd');
