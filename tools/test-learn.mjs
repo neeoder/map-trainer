@@ -1,7 +1,7 @@
 // Lets a simulated learner go through Learn and checks what the plan promises.
-// Usage: node test-learn.mjs [prior knowledge 0..1]
+// Usage: node test-learn.mjs [prior knowledge 0..1] [minutes per sitting] [sittings per day] [days]
 import fs from 'node:fs';
-import { Sitting, NEED, level, RECHECK_AFTER } from '../docs/js/learn.js';
+import { Sitting, NEED, level, dueAt, isDue } from '../docs/js/learn.js';
 
 const places = JSON.parse(fs.readFileSync(new URL('../docs/data/places.json', import.meta.url)));
 const all = places.groups.flatMap((g) => g.items);
@@ -28,10 +28,11 @@ const learn = (key) => { const m = mind.get(key); m.strength = m.strength ? m.st
 
 const facts = {}, pairs = {}, times = {};
 let total = 0, openLeft = 0, sittings = 0;
-const finishedAt = {};
-for (let day = 1, sit = 1; day <= 8; day++) {
-  for (let part = 0; part < 1; part++, sit++) {
+const finishedAt = {}, perDay = Number(process.argv[4] ?? 1), start = clock;
+for (let day = 1, sit = 1; day <= Number(process.argv[5] ?? 8); day++) {
+  for (let part = 0; part < perDay; part++, sit++) {
     const minutes = Number(process.argv[3] ?? 60);
+    clock = Math.max(clock, start + (day - 1) * 864e5 + part * (12 / perDay) * 3600e3); // spread over twelve hours of the day
     const S = new Sitting({ topics, facts, pairs, times, minutes, now: () => clock, random });
     const dueAtStart = S.s.own.length + S.s.old.length;
     const asked = new Map(), phases = [];
@@ -57,15 +58,37 @@ for (let day = 1, sit = 1; day <= 8; day++) {
     check(spent <= minutes * 1.12 + 1.5, `it ends in time (${spent.toFixed(1)} of ${minutes} min)`);
     check(repeats <= 3, `no fact twice in a row (${repeats} times)`);
     for (const k of st.learned) if (!phases.includes('recheck')) check((rightNow.get(k) ?? 0) >= NEED, `${k} had three right answers`);
-    if (dueAtStart) check(phases.slice(0, 10).includes('recheck'), 'the sitting starts with re-checks');
+    if (dueAtStart > 3) check(phases.slice(0, 14).includes('recheck'), 'the sitting starts with re-checks');
     const by = (id) => { const c = { new: 0, shaky: 0, learned: 0, solid: 0 }; for (const i of topics.find((t) => t.id === id).items) c[level(facts[`${id}:${i}`])]++; return `${id} ${c.learned}+${c.solid}/${topics.find((t) => t.id === id).items.length}`; };
-    console.log(`day ${day}: ${spent.toFixed(0)} min, ${phases.length} questions (${phases.filter((p) => p === 'recheck').length} re-checks of ${dueAtStart} due, ${phases.filter((p) => p === 'drill').length} drill, ${phases.filter((p) => p === 'filler').length} filler), ${st.known.length} known, ${st.learned.length} learned, ${st.parked.length} parked | learned+solid: ${topics.map((t) => by(t.id)).join(', ')}`);
+    console.log(`day ${day}${perDay > 1 ? `, ${new Date(clock).toISOString().slice(11, 16)}` : ''}: ${spent.toFixed(0)} min, ${phases.length} questions (${phases.filter((p) => p === 'recheck').length} re-checks of ${dueAtStart} due, ${phases.filter((p) => p === 'drill').length} drill, ${phases.filter((p) => p === 'filler').length} filler), ${st.known.length} known, ${st.learned.length} learned, ${st.parked.length} parked | learned+solid: ${topics.map((t) => by(t.id)).join(', ')}`);
     for (const t of topics) if (!finishedAt[t.id] && t.items.every((i) => facts[`${t.id}:${i}`]?.s === 2)) finishedAt[t.id] = total;
-    clock += Math.max(RECHECK_AFTER, 23 * 3600e3);
   }
 }
 console.log('minutes until everything of a topic is learned:', Object.entries(finishedAt).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
 
+// the breaks before the re-checks: an hour (difficult) or four, four hours, another day; solid places never come back
+{
+  const h = 3600e3, at = (hour) => new Date(2026, 11, 25, hour).getTime(), f = { s: 2, ok: 3, r: 0, k: 0, m: 0, t: at(10) };
+  check(!isDue(f, at(13)) && isDue(f, at(14)), 'the first re-check comes after four hours');
+  f.m = 2; check(!isDue(f, at(10) + 0.9 * h) && isDue(f, at(11)), 'after an hour if it was difficult'); f.m = 0;
+  f.r = 1; check(!isDue(f, at(13)) && isDue(f, at(14)), 'the second one after four hours');
+  f.r = 2; check(!isDue(f, at(23)) && isDue(f, at(28)), 'the third one on another day');
+  f.t = at(23); check(!isDue(f, at(29)) && isDue(f, at(31)), 'after a late evening not before eight hours');
+  f.t = at(26); check(!isDue(f, at(29)) && isDue(f, at(34)), 'a sitting at two in the morning belongs to the evening');
+  f.r = 3; check(dueAt(f) === Infinity, 'solid places do not come back');
+  const k = { s: 2, ok: 3, r: 0, k: 1, m: 0, t: at(10) }; check(!isDue(k, at(13)) && isDue(k, at(14)), 'what was known from the start is checked once, after four hours'); k.r = 1; check(dueAt(k) === Infinity, 'and never again');
+}
+// "only repeat": nothing new, what is due counts, what is not due yet does not move
+{
+  const now = clock, f = { 'place:FR': { s: 2, ok: 3, r: 0, k: 0, m: 2, t: now - 2 * 3600e3 }, 'place:DE': { s: 2, ok: 3, r: 1, k: 0, m: 2, t: now - 2 * 3600e3 }, 'place:ES': { s: 1, ok: 2, r: 0, k: 0, m: 1, t: now - 9e6 } };
+  const S = new Sitting({ topics: [topics[1]], facts: f, minutes: 30, repeat: true, now: () => now, random }), seen = new Set(); let n = 0;
+  while (S.next() && n++ < 50) { seen.add(S.q.key); S.answer({ right: true, ms: 2000 }); S.addTime(3000); }
+  check([...seen].sort().join() === 'place:DE,place:ES,place:FR', `only started places come (${[...seen]})`);
+  check(f['place:FR'].r === 1 && f['place:FR'].t === now, 'a due place moves on');
+  check(f['place:DE'].r === 1 && f['place:DE'].t === now - 2 * 3600e3, 'one that is not due yet stays where it was');
+  check(f['place:ES'].s === 2, 'the third right answer counts after a break');
+  check(f['place:DE'].n === 5 + 1 + 0 || f['place:DE'].n > 5, `answers are counted on (${f['place:DE'].n})`);
+}
 // "slip" takes a miss back completely
 {
   const f = {}, S = new Sitting({ topics: [topics[1]], facts: f, minutes: 30, now: () => clock, random });

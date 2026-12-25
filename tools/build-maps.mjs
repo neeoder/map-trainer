@@ -174,6 +174,19 @@ export function countryFeatures() {
   return list;
 }
 
+/** All countries, with Russia split along its regions at the Urals: it lies on two continents. */
+export function worldFeatures(all) {
+  const asian = new Set(['Urals', 'Siberian', 'Far Eastern']);
+  const ru = read('ne_10m_admin_1_states_provinces_lakes').filter((f) => f.properties.iso_a2 === 'RU' && f.geometry);
+  const half = (id, asia) => { // one outline without the borders of the regions, which would show as thin lines
+    const t = topology({ all: { type: 'GeometryCollection', geometries: ru.filter((f) => asian.has(f.properties.region) === asia).map((f) => f.geometry) } });
+    return { id, geometry: merge(t, t.objects.all.geometries) };
+  };
+  return [half('RU~AS', true), half('RU~EU', false), ...all.filter((c) => c.id !== 'RU')]; // first, so that the neighbours draw the border on top
+}
+export const CONTINENT_MIDDLE = { EU: [18, 51], AS: [92, 42], AF: [19, 6], NA: [-101, 46], SA: [-60, -13], OC: [134, -25], AN: [40, -79] };
+export const LABEL = { KI: [173, 1.4] }; // the main islands, not the middle of the ocean
+
 function buildView(id) {
   const v = VIEWS[id];
   const { p, ext, clip, sphere } = makeProjection(v);
@@ -196,25 +209,17 @@ function buildView(id) {
   } else {
     let feats = all;
     if (id === 'world') {
-      // Russia lies on two continents: split it along its regions at the Urals
-      const asian = new Set(['Urals', 'Siberian', 'Far Eastern']);
-      const ru = read('ne_10m_admin_1_states_provinces_lakes').filter((f) => f.properties.iso_a2 === 'RU' && f.geometry);
-      const half = (id, asia) => { // one outline without the borders of the regions, which would show as thin lines
-        const t = topology({ all: { type: 'GeometryCollection', geometries: ru.filter((f) => asian.has(f.properties.region) === asia).map((f) => f.geometry) } });
-        return { id, geometry: merge(t, t.objects.all.geometries) };
-      };
-      feats = [half('RU~AS', true), half('RU~EU', false), ...all.filter((c) => c.id !== 'RU')]; // first, so that the neighbours draw the border on top
+      feats = worldFeatures(all);
       out.continents = {};
       for (const c of all) if (c.continent) out.continents[c.id] = c.continent;
-      const middle = { EU: [18, 51], AS: [92, 42], AF: [19, 6], NA: [-101, 46], SA: [-60, -13], OC: [134, -25], AN: [40, -79] };
-      for (const c in middle) out.labels['c:' + c] = p(middle[c]).map(round);
+      for (const c in CONTINENT_MIDDLE) out.labels['c:' + c] = p(CONTINENT_MIDDLE[c]).map(round);
       out.sphere = encode(collect(p, { type: 'MultiLineString', coordinates: sphereOutline() }));
     }
     put(shapes(p, feats.map((c) => ({ key: c.id, geometry: c.geometry })), v.detail, v.minRing));
     for (const c of all) if (c.main) { const q = p(c.label); if (q && (!clip || (q[0] > clip[0] && q[0] < clip[2] && q[1] > clip[1] && q[1] < clip[3]))) out.labels[c.id] = q.map(round); }
     for (const g of GROUPS) if (g.view === id || id === 'world') out.frames[g.id] = boxBounds(p, g.frame).map(round);
     out.frames.all = ext;
-    if (out.labels.KI) out.labels.KI = p([173, 1.4]).map(round); // the main islands, not the middle of the ocean
+    for (const c in LABEL) if (out.labels[c]) out.labels[c] = p(LABEL[c]).map(round);
     const caps = capitals();
     for (const [cid, xy] of caps) { const q = p(xy); if (q && (!clip || (q[0] > clip[0] && q[0] < clip[2] && q[1] > clip[1] && q[1] < clip[3]))) out.dots[cid] = q.map(round); }
   }

@@ -56,7 +56,7 @@ async function realInput(p) {
   let failed = 0;
   const check = (ok, text) => { if (!ok) failed++; console.log(`  ${ok ? 'ok    ' : 'FAILED'} ${text}`); };
   const js = async (body) => JSON.parse(await p.run(`const wait = (ms) => new Promise((r) => setTimeout(r, ms)), q = trainer.quiz, map = trainer.map; ${body}`));
-  const ask = (item, form) => js(`if (q && !q.closed) q.finish(true); await wait(200); location.hash = '#topic/place'; await wait(400); document.getElementById('p-form').value = '${form}'; document.querySelector('[data-do=practice]').click(); await wait(400); const n = trainer.quiz; n.engine.wait.set('${item}', -9); n.engine.last = null; await n.next(); await wait(500); return JSON.stringify(n.map.toScreen(...n.map.anchor('${item}')));`);
+  const ask = (item, form) => js(`if (q && !q.closed) q.finish(true); await wait(200); location.hash = '#topic/place'; await wait(400); document.getElementById('p-form').value = '${form}'; document.querySelector('[data-do=practice]').click(); await wait(400); const n = trainer.quiz; n.engine.wait.set('place:${item}', -9); n.engine.last = null; await n.next(); await wait(500); return JSON.stringify(n.map.toScreen(...n.map.anchor('${item}')));`);
   const state = () => js(`return JSON.stringify({ phase: q.phase, item: q.q?.item, x: map.cam.x, y: map.cam.y, k: map.cam.k });`);
   for (const kind of ['mouse', 'touch']) {
     let [x, y] = await ask('FR', 'tap'), was = await state(), now;

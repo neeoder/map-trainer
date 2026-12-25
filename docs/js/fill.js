@@ -2,6 +2,8 @@
 // Has the same buttons and methods as Quiz, so that app.js can treat both alike.
 import { ui, tr, name, answerOf, pairText } from './data.js';
 import { forms, allForms, far, allowed } from './typed.js';
+import { save } from './store.js';
+import { countTime } from './count.js';
 import { showMap, covered, partsOf, anchorOf, zoomButtons, icon, esc, langSwitch } from './quiz.js';
 
 const PAUSE = 1200; // "Niger" may become "Nigeria": it counts after this many ms without another letter, or with Enter
@@ -15,7 +17,7 @@ export function sectionOf(t, region) {
 
 export class Fill {
   constructor({ root, map, topic, items, section, onEnd, onPractise }) {
-    Object.assign(this, { root, map, topic, items, section, onEnd, onPractise, phase: 'fill', found: new Set(), text: '' });
+    Object.assign(this, { root, map, topic, items, section, onEnd, onPractise, phase: 'fill', found: new Set(), text: '', last: performance.now() });
     this.key = (e) => { if (e.key === 'Escape') this.finish(); else if (e.key === 'Enter' && e.target.id === 'fill') { e.preventDefault(); this.typed(true); } };
     this.input = (e) => { if (e.target.id === 'fill') this.typed(false); };
     document.addEventListener('keydown', this.key);
@@ -34,8 +36,12 @@ export class Fill {
 
   focus() { this.root.querySelector('#fill')?.focus({ preventScroll: true }); }
 
+  /** The time since the last name; a long break counts as a minute. */
+  spend() { const now = performance.now(); countTime(Math.min(now - this.last, 60000), 'fill', this.topic.id); this.last = now; }
+
   finish() {
     if (this.closed) return;
+    this.spend(); save();
     this.closed = true; clearTimeout(this.timer);
     document.removeEventListener('keydown', this.key); this.root.removeEventListener('input', this.input);
     this.map.onTap = () => {}; this.map.clearMarks();
@@ -66,8 +72,8 @@ export class Fill {
   }
 
   add(items) {
+    this.spend();
     for (const i of items) { this.found.delete(i); this.found.add(i); }
-    this.last = items[0];
     this.root.querySelector('#fill').value = '';
     if (!this.open().length) this.over = true;
     this.say(''); this.render();

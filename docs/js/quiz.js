@@ -2,6 +2,7 @@
 import { ui, tr, name, loadView, loadLayer, loadFlags, places, answerOf, pairText, thing, tappedName, flag, match, hookOf } from './data.js';
 import { difference, known } from './hints.js';
 import { store, save } from './store.js';
+import { total, bar, countTime, countAnswer, uncount } from './count.js';
 import { prepare, middle } from './map.js';
 import { speak, hush, canSpeak } from './voice.js';
 
@@ -81,7 +82,7 @@ export class Quiz {
   async next() {
     clearTimeout(this.timer); hush();
     const now = performance.now();
-    if (this.q) this.engine.addTime(Math.min(now - this.last - this.away, 60000));
+    if (this.q) this.spend(now);
     this.last = now;
     const q = this.engine.next();
     if (!q) return this.finish();
@@ -158,14 +159,17 @@ export class Quiz {
     this.answer(id === q.item, id);
   }
 
+  /** The time since the last question began; a long break counts as a minute. */
+  spend(now) { const ms = Math.max(0, Math.min(now - this.last - this.away, 60000)); this.engine.addTime(ms); countTime(ms, this.mode, this.q.topic.id); }
+
   tell(text) { const e = this.root.querySelector('.tell'); if (e) { e.textContent = text; e.hidden = false; } }
 
   answer(right, given = null) {
     const { q, map } = this;
     const end = this.firstKey || performance.now();
     this.given = given;
-    this.result = this.engine.answer({ right, ms: Math.max(0, end - this.t0 - map.moved - this.away), given });
-    save();
+    this.result = this.engine.answer({ right, ms: Math.max(1, end - this.t0 - map.moved - this.away), given });
+    countAnswer(this.result, this.mode, q.topic.id); save();
     if (this.mode === 'test') return this.next();
     this.phase = right ? 'right' : 'wrong';
     this.reveal();
@@ -283,7 +287,7 @@ export class Quiz {
     if (what === 'knew') return this.phase === 'revealed' && this.answer(value === '1');
     if (what === 'pick') return this.phase === 'ask' && this.answer(value === this.q.item, value === this.q.item ? null : value);
     if (what === 'go') return this.go();
-    if (what === 'slip' && this.phase === 'wrong') { this.result = this.engine.slip(); save(); this.given = null; this.phase = 'right'; this.reveal(); this.render(); this.timer = setTimeout(() => this.next(), DIRECT); }
+    if (what === 'slip' && this.phase === 'wrong') { uncount(); this.result = this.engine.slip(); countAnswer(this.result, this.mode, this.q.topic.id); save(); this.given = null; this.phase = 'right'; this.reveal(); this.render(); this.timer = setTimeout(() => this.next(), DIRECT); }
   }
 
   onKey(e) {
@@ -307,7 +311,7 @@ export class Quiz {
     if (this.phase === 'right') return this.next();
   }
 
-  finish(early = false) { if (this.closed) return; if (this.q) this.engine.addTime(Math.min(performance.now() - this.last - this.away, 60000)); this.close(); save(); this.onEnd({ early }); }
+  finish(early = false) { if (this.closed) return; if (this.q) this.spend(performance.now()); this.close(); save(); this.onEnd({ early }); }
 
   // ---- what stands on the screen; can be drawn again at any time, for example after switching the language
 
@@ -332,7 +336,13 @@ export class Quiz {
       const left = Math.ceil(e.timeLeft() / 60000);
       text = left > 0 ? tr(`${left} min left`, `noch ${left} min`) : tr(`Finishing ${e.unfinished()}`, `Noch ${e.unfinished()} fertig machen`);
     } else if (this.mode === 'test') { part = e.i / e.list.length; text = `${Math.min(e.i + 1, e.list.length)} / ${e.list.length}`; } else text = tr(`${e.right} right, ${e.wrong} wrong`, `${e.right} richtig, ${e.wrong} falsch`);
-    return `<div class="bar"><button class="round" data-do="quit" aria-label="${tr('End', 'Beenden')}">${icon('x')}</button><div class="track"><i style="width:${(part * 100).toFixed(1)}%"></i></div><span class="left">${text}</span>${langSwitch()}</div>`;
+    return `<div class="bar"><button class="round" data-do="quit" aria-label="${tr('End', 'Beenden')}">${icon('x')}</button><div class="track"><i style="width:${(part * 100).toFixed(1)}%"></i></div><span class="left">${text}</span>${langSwitch()}</div>${this.mode === 'learn' ? this.sum() : ''}`;
+  }
+
+  /** The second bar: how much of everything that is being learned is known by now. */
+  sum() {
+    const { topics } = this.engine, c = total(topics);
+    return `<div class="sum">${bar(c)}<span>${topics.length > 1 ? tr('In total', 'Insgesamt') : name(topics[0])}: ${tr(`${c.can} of ${c.all}`, `${c.can} von ${c.all}`)}</span></div>`;
   }
 
   question() {

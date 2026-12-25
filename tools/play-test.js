@@ -179,7 +179,7 @@ export async function pages(lang, { topics = trainer.topics } = {}) {
   store.lang = ui.lang = lang; save();
   const { map } = trainer, open = async (h, ms = 50) => { location.hash = h; await wait(ms); where = `${lang} ${innerWidth} ${h}`; n++; };
   let n = 0, taps = 0, hidden = 0;
-  for (const h of ['#', '#settings', '#move', ...topics.map((t) => `#topic/${t.id}`)]) { await open(h); look(); }
+  for (const h of ['#', '#stats', '#settings', '#move', ...topics.map((t) => `#topic/${t.id}`)]) { await open(h); look(); }
   for (const t of topics) {
     await open(`#map/${t.id}`, 130);
     const views = $$('[data-change=view] option').map((o) => o.value);
@@ -209,4 +209,10 @@ export async function pages(lang, { topics = trainer.topics } = {}) {
   }
   return { pages: n, taps, hidden, problems: problems.length };
 }
-export const wipe = () => { reset(); Object.assign(store, { on: {}, times: {} }); save(); };
+export const wipe = () => { reset(); Object.assign(store, { on: {} }); save(); };
+/** Invents the last days, to look at the statistics. */
+export function pretend(days = 9) {
+  const { dayKey } = trainer.count;
+  for (let i = 1; i < days; i++) { if (i === 3) continue; const n = 60 + ((i * 137) % 500); store.days[dayKey(Date.now() - i * 864e5)] = { ms: n * 5200, n, ok: Math.round(n * (0.72 + (i % 4) * 0.05)), got: Math.round(n / 6), c: Math.round(n / 5), cr: Math.round(n / 5.8) }; }
+  save();
+}

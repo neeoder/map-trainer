@@ -1,7 +1,10 @@
 // Pages and navigation. The address after "#" says which page is open, so that "back" works everywhere.
-import { ui, tr, name, load, topics, topic, places, VIEWS, loadFlags, loadHooks, hookOf, flag, answerOf, pairText, tappedName } from './data.js';
+import { ui, tr, name, load, loadView, loadLayer, topics, topic, places, VIEWS, loadFlags, loadHooks, hookOf, flag, answerOf, pairText, tappedName } from './data.js';
 import { MapView } from './map.js';
-import { Sitting, Test, Practice, level, isDue, passes, RECHECK_AFTER } from './learn.js';
+import { Sitting, Test, Practice, level } from './learn.js';
+import * as counting from './count.js';
+import { count, total, bar, percent, waiting } from './count.js';
+import { LEVELS, legend, num, when, placeLine, dayLine, hardest, mixups, statsPage, placeTable } from './stats.js';
 import { known } from './hints.js';
 import { Quiz, showMap, partsOf, anchorOf, beside, icon, esc, langSwitch, sayButton, typing } from './quiz.js';
 import { Fill, sectionOf } from './fill.js';
@@ -24,15 +27,7 @@ const isOn = (t) => store.on[t.id] ?? !['more', 'about'].includes(t.part); // ex
 const fact = (t, i) => store.facts[`${t.id}:${i}`];
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
-export function count(t, items = t.items) {
-  const c = { new: 0, shaky: 0, learned: 0, solid: 0, due: 0 }, now = Date.now();
-  for (const i of items) { const f = fact(t, i); c[level(f)]++; if (isDue(f, now)) c.due++; }
-  return c;
-}
 const twins = (id, a, b) => !!known(topic(id), a, b);
-const bar = (c) => `<span class="know" aria-hidden="true">${['solid', 'learned', 'shaky', 'new'].map((k) => (c[k] ? `<i class="${k}" style="flex:${c[k]}"></i>` : '')).join('')}</span>`;
-const LEVELS = { solid: ['solid', 'sitzt'], learned: ['learned', 'gelernt'], shaky: ['shaky', 'wackelig'], new: ['new', 'neu'] };
-const legend = () => `<div class="legend">${Object.entries(LEVELS).map(([k, n]) => `<span><i class="${k}"></i>${tr(...n)}</span>`).join('')}</div>`;
 const header = (title, back) => `<header>${back ? `<button class="round" data-do="go" data-v="${back}" aria-label="${tr('Back', 'Zurück')}">${icon('back')}</button>` : ''}<h1>${title}</h1>${langSwitch()}</header>`;
 const page = (html) => { const top = root.querySelector('.page')?.scrollTop ?? 0; root.innerHTML = `<div class="page"><main class="sheet">${html}</main></div>`; root.firstChild.scrollTop = top; };
 const link = (to, text) => `<button data-do="go" data-v="${to}">${text}</button>`;
@@ -41,36 +36,33 @@ const link = (to, text) => `<button data-do="go" data-v="${to}">${text}</button>
 
 function plan() { // what Learn would do now
   const list = topics.filter(isOn), next = list.find((t) => t.items.some((i) => (fact(t, i)?.s ?? 0) < 2));
-  const due = list.reduce((a, t) => a + count(t).due, 0);
+  const sum = total(list), { due } = sum, again = waiting(list).next;
   const item = next && (next.items.find((i) => fact(next, i)?.s === 1) ?? next.items.find((i) => !fact(next, i)?.s));
-  return { list, next, due, group: next && next.groups.length > 1 ? next.group.get(item) : null };
+  return { list, next, due, sum, again, group: next && next.groups.length > 1 ? next.group.get(item) : null };
 }
 const minutes = () => `<div class="mins" role="group" aria-label="${tr('Minutes', 'Minuten')}">${MINUTES.map((m) => `<button data-do="minutes" data-v="${m}" aria-pressed="${store.minutes === m}">${m}</button>`).join('')}</div>`;
 
 function home() {
   const p = plan(), c = p.next && count(p.next);
   let head;
-  if (p.next) {
+  if (!p.list.length) head = `<div><p class="next">${tr('Nothing is switched on', 'Nichts ist eingeschaltet')}</p><p class="dim">${tr('Switch on below what you want to learn.', 'Schalte unten ein, was du lernen willst.')}</p></div>`;
+  else if (p.next) {
     const parts = [c.new && tr(`${c.new} new`, `${c.new} neu`), c.shaky && tr(`${c.shaky} shaky`, `${c.shaky} wackelig`), p.due && tr(`${p.due} to re-check`, `${p.due} zu kontrollieren`)].filter(Boolean);
     head = `<div><p class="next">${name(p.next)}${p.group ? `: ${name(p.group)}` : ''}</p><p class="dim">${parts.join(', ')}</p></div>${minutes()}<button class="main start" data-do="learn">${tr(`Learn for ${store.minutes} minutes`, `${store.minutes} Minuten lernen`)}</button>`;
   } else if (p.due) head = `<div><p class="next">${tr('Re-checks', 'Kontrolle')}</p><p class="dim">${tr(`${p.due} places are due`, `${p.due} sind fällig`)}</p></div>${minutes()}<button class="main start" data-do="learn">${tr('Start', 'Los')}</button>`;
-  else {
-    const open = p.list.flatMap((t) => t.items.map((i) => fact(t, i))).filter((f) => f?.s === 2 && f.r < passes(f)), at = Math.min(...open.map((f) => f.t)) + RECHECK_AFTER;
-    head = `<div><p class="next">${tr('Everything is done for now', 'Für jetzt ist alles gelernt')}</p><p class="dim">${open.length ? tr(`The next re-check is due ${when(at)}.`, `Die nächste Kontrolle ist ${when(at)} fällig.`) : tr('More topics are waiting below.', 'Weiter unten warten noch mehr Themen.')}</p></div>`;
-  }
-  const row = (t) => { const k = count(t), on = isOn(t); return `<button class="row ${on ? '' : 'off'}" data-do="go" data-v="#topic/${t.id}"><span>${name(t)}</span><span class="num">${on ? `${k.learned + k.solid} / ${t.items.length}` : tr('off', 'aus')}</span>${bar(k)}</button>`; };
-  const list = (part) => topics.filter((t) => t.part === part).map(row).join('');
+  else head = `<div><p class="next">${tr('Everything is learned for now', 'Für jetzt ist alles gelernt')}</p><p class="dim">${p.again < Infinity ? tr(`The next re-check is due ${when(p.again)}.`, `Die nächste Kontrolle ist ${when(p.again)} fällig.`) : tr('More topics are waiting below.', 'Weiter unten warten noch mehr Themen.')}</p></div>${minutes()}`;
+  if (p.sum.can || p.sum.shaky) head += `<button data-do="repeat">${tr('Only repeat, nothing new', 'Nur wiederholen, nichts Neues')}</button>`;
+  const row = (t) => { const k = count(t), on = isOn(t); return `<div class="row pair ${on ? '' : 'off'}"><button class="open" data-do="go" data-v="#topic/${t.id}"><span>${name(t)}</span><span class="num">${k.learned + k.solid} / ${t.items.length}</span>${bar(k)}</button><button class="flip" role="switch" aria-checked="${on}" data-do="toggle" data-v="${t.id}" aria-label="${tr(`Learn: ${name(t)}`, `${name(t)} lernen`)}"></button></div>`; };
+  const list = (part, title) => { const ts = topics.filter((t) => t.part === part), any = ts.some(isOn); return `<section><div class="head"><h2>${title}</h2><button class="link" data-do="all" data-v="${part ?? ''}">${any ? tr('All off', 'Alle aus') : tr('All on', 'Alle an')}</button></div><div>${ts.map(row).join('')}</div></section>`; };
   page(`${header('Map Trainer')}
+    ${p.list.length ? `<button class="total" data-do="go" data-v="#stats"><span>${tr(`<b>${num(p.sum.can)}</b> of ${num(p.sum.all)} known`, `<b>${num(p.sum.can)}</b> von ${num(p.sum.all)} gekonnt`)}</span><span>${percent(p.sum.can, p.sum.all)}${tr('%', ' %')}</span>${bar(p.sum)}</button>` : ''}
     <section>${head}</section>
-    <nav class="links three">${link('#map', tr('Look around', 'Umsehen'))}${link('#move', tr('Move', 'Übertragen'))}${link('#settings', tr('Settings', 'Optionen'))}</nav>
+    <nav class="links">${link('#map', tr('Look around', 'Umsehen'))}${link('#stats', tr('Statistics', 'Statistik'))}${link('#move', tr('Move', 'Übertragen'))}${link('#settings', tr('Settings', 'Optionen'))}</nav>
     ${broken ? `<p class="warnline">${tr('This browser does not store anything, so your progress will be lost.', 'Dieser Browser speichert nichts, dein Fortschritt geht verloren.')}</p>` : ''}
-    <section>${legend()}<div>${list(undefined)}</div></section>
-    <section><h2>${tr('States', 'Bundesländer und Staaten')}</h2><div>${list('states')}</div></section>
-    <section><h2>${tr('More on the map', 'Noch mehr auf der Karte')}</h2><div>${list('more')}</div></section>
-    <section><h2>${tr('About the countries', 'Über die Länder')}</h2><div>${list('about')}</div></section>`);
+    ${legend()}
+    ${list(undefined, tr('The world', 'Die Welt'))}${list('states', tr('States', 'Bundesländer und Staaten'))}${list('more', tr('More on the map', 'Noch mehr auf der Karte'))}${list('about', tr('About the countries', 'Über die Länder'))}`);
   background(p.next ?? topic('place'));
 }
-const when = (t) => { const d = new Date(t), same = d.toDateString() === new Date().toDateString(); return `${same ? tr('today', 'heute') : d.toLocaleDateString(ui.lang, { weekday: 'long' })} ${tr('at', 'um')} ${d.toLocaleTimeString(ui.lang === 'de' ? 'de' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
 
 const regions = (t) => { // everything, whole continents, single groups
   const all = [['all', tr('Everything', 'Alles'), t.items]];
@@ -90,13 +82,17 @@ function topicPage(id) {
   page(`${header(name(t), '#')}
     <section>${legend()}<div class="tiles">${Object.entries(LEVELS).map(([k, n]) => `<div><b>${c[k]}</b><span class="dim">${tr(...n)}</span></div>`).join('')}</div></section>
     <section>${minutes()}<button class="main start" data-do="learn" data-v="${t.id}">${tr('Learn only this topic', 'Nur dieses Thema lernen')}</button>
+      ${c.new < t.items.length ? `<button data-do="repeat" data-v="${t.id}">${tr('Only repeat, nothing new', 'Nur wiederholen, nichts Neues')}</button>` : ''}
       <button class="switch" role="switch" aria-checked="${isOn(t)}" data-do="toggle" data-v="${t.id}">${tr('Part of Learn on the first page', 'Beim Lernen auf der Startseite dabei')}</button></section>
     <section><h2>${tr('Free practice, does not change your progress', 'Freies Üben, ändert deinen Fortschritt nicht')}</h2><div class="pick">${regionSelect(t, 'p-region')}${forms.length ? `<select id="p-form" aria-label="${tr('Kind of question', 'Art der Frage')}">${forms.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select>` : ''}<button data-do="practice" data-v="${t.id}">${tr('Practise', 'Üben')}</button></div></section>
     ${t.only || t.id === 'flag' ? '' : `<section><h2>${tr('Fill the map: type every name you can think of', 'Karte füllen: alle Namen eintippen, die dir einfallen')}</h2><div class="pick">${regionSelect(t, 'f-region', (r) => sectionOf(t, r))}<button data-do="fill" data-v="${t.id}">${tr('Fill the map', 'Karte füllen')}</button></div></section>`}
     <section><h2>${tr('Final test: every place once, without help', 'Abschlusstest: alles einmal, ohne Hilfe')}</h2><div class="pick">${regionSelect(t, 't-region')}<button data-do="test" data-v="${t.id}">${tr('Start the test', 'Test starten')}</button></div></section>
     ${t.rules ? `<section><h2>${tr('Easier to remember than every country by itself', 'Leichter zu merken als jedes Land einzeln')}</h2>${t.rules.map((r) => `<p>${esc(name(r))}</p>`).join('')}</section>` : ''}
     ${t.groups.length > 1 ? `<section><h2>${tr('Regions', 'Regionen')}</h2><div>${t.groups.map((g) => { const k = count(t, g.items); return `<div class="row"><span>${name(g)}</span><span class="num">${k.learned + k.solid} / ${g.items.length}</span>${bar(k)}</div>`; }).join('')}</div></section>` : ''}
+    <section class="places"><details><summary>${tr('Every place with its numbers', 'Alle Orte mit ihren Zahlen')}</summary></details></section>
     <nav class="links">${link(`#map/${t.id}`, tr('Open the map', 'Karte öffnen'))}</nav>`);
+  const d = root.querySelector('.places details');
+  d.addEventListener('toggle', () => { if (d.open && !d.querySelector('table, p')) d.insertAdjacentHTML('beforeend', placeTable(t)); });
   background(t);
 }
 
@@ -115,12 +111,12 @@ function donePage() {
   const { mode, engine, t } = result;
   const what = (key) => { const i = key.indexOf(':'), x = topic(key.slice(0, i)), item = key.slice(i + 1); return `<p>${x.id === 'flag' ? flag(item) : ''}${esc(pairText(x, item))}</p>`; };
   if (mode === 'learn') {
-    const s = engine.s.stats, spent = Math.round(engine.s.spent / 60000), p = plan();
+    const s = engine.s.stats, spent = Math.round(engine.s.spent / 60000), p = plan(), sum = total(engine.topics);
     page(`${header(tr('Done for now', 'Fertig für jetzt'), '#')}
-      <section><div class="tiles"><div><b>${s.learned.length}</b><span class="dim">${tr('newly learned', 'neu gelernt')}</span></div><div><b>${s.known.length}</b><span class="dim">${tr('already known', 'schon gewusst')}</span></div><div><b>${s.checked ? `${s.checkedRight} / ${s.checked}` : '0'}</b><span class="dim">${tr('re-checks right', 'Kontrollen richtig')}</span></div><div><b>${spent}</b><span class="dim">${tr('minutes', 'Minuten')}</span></div></div></section>
+      <section><div class="tiles"><div><b>${s.learned.length}</b><span class="dim">${tr('newly learned', 'neu gelernt')}</span></div><div><b>${s.known.length}</b><span class="dim">${tr('already known', 'schon gewusst')}</span></div><div><b>${s.checked ? `${s.checkedRight} / ${s.checked}` : '–'}</b><span class="dim">${tr('re-checks right', 'Kontrollen richtig')}</span></div><div><b>${spent}</b><span class="dim">${tr('minutes', 'Minuten')}</span></div></div><button class="total" data-do="go" data-v="#stats"><span>${engine.topics.length > 1 ? tr('In total', 'Insgesamt') : name(engine.topics[0])}: ${tr(`<b>${num(sum.can)}</b> of ${num(sum.all)} known`, `<b>${num(sum.can)}</b> von ${num(sum.all)} gekonnt`)}</span><span>${percent(sum.can, sum.all)}${tr('%', ' %')}</span>${bar(sum)}</button></section>
       ${s.parked.length ? `<section><h2>${tr('Resting until next time', 'Ruht bis zum nächsten Mal')}</h2><div class="list">${s.parked.map(what).join('')}</div></section>` : ''}
       ${engine.s.open.size ? `<section><h2>${tr('Not finished, first in line next time', 'Nicht fertig, kommt nächstes Mal zuerst')}</h2><div class="list">${[...engine.s.open.keys()].map(what).join('')}</div></section>` : ''}
-      <section><p>${tr('What you learned today is re-checked in a later sitting, from four hours on. A night in between is even better.', 'Was du heute gelernt hast, wird in einer späteren Sitzung kontrolliert, frühestens nach vier Stunden. Noch besser ist eine Nacht dazwischen.')}</p>${p.next ? `<button data-do="learn">${tr(`Another ${store.minutes} minutes`, `Noch ${store.minutes} Minuten`)}</button>` : ''}<button class="main" data-do="go" data-v="#">${tr('To the first page', 'Zur Startseite')}</button></section>
+      <section><p>${tr('What you learned comes back three times, with a break each time: the difficult places after an hour, the others after four, the last time on another day.', 'Was du gelernt hast, kommt noch dreimal wieder, jedes Mal nach einer Pause: Schwieriges nach einer Stunde, der Rest nach vier, zuletzt an einem anderen Tag.')}${p.due ? ` ${tr(`${p.due} places are due right now.`, `${p.due} Orte sind jetzt schon fällig.`)}` : p.again < Infinity ? ` ${tr(`The next ones are due ${when(p.again)}.`, `Die nächsten sind ${when(p.again)} fällig.`)}` : ''}</p>${p.next || p.due ? `<button data-do="learn">${tr(`Another ${store.minutes} minutes`, `Noch ${store.minutes} Minuten`)}</button>` : `<button data-do="repeat">${tr('Repeat until it sticks', 'Weiter wiederholen')}</button>`}<button class="main" data-do="go" data-v="#">${tr('To the first page', 'Zur Startseite')}</button></section>
       <section><h2>${tr('Put the next sitting into your calendar', 'Die nächste Sitzung in den Kalender eintragen')}</h2><input class="field" id="sitting" type="datetime-local" value="${tomorrow()}" aria-label="${tr('Day and time', 'Tag und Uhrzeit')}"><div class="two"><button data-do="calendar" data-v="google">Google ${tr('Calendar', 'Kalender')}</button><button data-do="calendar" data-v="file">${tr('Calendar file', 'Kalenderdatei')}</button></div></section>`);
     background(p.next ?? topic('place'));
   } else if (mode === 'test') {
@@ -129,16 +125,18 @@ function donePage() {
       <section><p class="next">${tr(`${all - miss.length} of ${all} right`, `${all - miss.length} von ${all} richtig`)}</p>${engine.i < engine.list.length ? `<p class="dim">${tr(`Stopped early, ${engine.list.length - engine.i} not asked.`, `Vorzeitig beendet, ${engine.list.length - engine.i} nicht gefragt.`)}</p>` : ''}</section>
       ${miss.length ? `<section><h2>${tr('Missed, comes back in Learn', 'Daneben, kommt beim Lernen wieder')}</h2><div class="list">${miss.map((r) => what(`${t.id}:${r.item}`)).join('')}</div></section><button class="main" data-do="learn" data-v="${t.id}">${tr('Learn these', 'Die jetzt lernen')}</button>` : ''}`);
     background(t);
-  } else go(`#topic/${t.id}`);
+  } else go(t ? `#topic/${t.id}` : '#stats');
 }
 
 // ---- the map behind the pages, coloured by what is known
 
+let latest = 0;
 async function background(t) {
-  const v = t.kind === 'state' ? t.groups[0].view : 'world';
+  const mine = ++latest, v = t.kind === 'state' ? t.groups[0].view : 'world';
+  await Promise.all([loadView(v), t.layer && loadLayer(t.layer)]).catch(() => {});
+  if (mine !== latest || quiz || !root.querySelector('.page')) return; // meanwhile another page was opened
   await showMap(map, t, { view: v }).catch(() => showMap(map, topic('place'), { view: 'world' }));
-  if (quiz) return;
-  if (!root.querySelector('.page')) return;
+  if (mine !== latest || quiz || !root.querySelector('.page')) return;
   map.quiet = true; map.dots = null;
   const w = root.querySelector('.page').getBoundingClientRect();
   map.setInset(wide() ? { top: 0, right: 0, bottom: 0, left: w.width } : { top: 0, right: 0, left: 0, bottom: Math.round(innerHeight * 0.6) });
@@ -202,7 +200,7 @@ function card(t, item, raw) {
   if (!o) return `<p class="sol">${esc(tappedName(raw) ?? '')}</p>`;
   const about = t.kind === 'country' ? topics.filter((x) => x.part === 'about' && x.group.has(item)) : [];
   const asks = t.kind === 'country' ? ['place', 'cap', 'flag', ...about.filter(isOn).map((x) => x.id)] : t.kind === 'state' ? topics.filter((x) => x.groups[0].view === t.groups[0].view && x.kind === 'state').map((x) => x.id) : [t.id];
-  const states = asks.map((id) => { const l = level(store.facts[`${id}:${item}`]); return `<span><i class="${l}"></i>${name(topic(id))}: ${tr(...LEVELS[l])}</span>`; }).join('');
+  const states = asks.map((id) => { const f = store.facts[`${id}:${item}`]; return `<span><i class="${level(f)}"></i>${name(topic(id))}: ${placeLine(f)}</span>`; }).join('');
   const hooks = asks.map((id) => store.notes[`${id}:${item}`]).filter(Boolean).map((n) => `<p class="mine">${esc(n)}</p>`).join('');
   const hints = asks.map((id) => [topic(id), hookOf(topic(id), item)]).filter((x) => x[1]).map(([x, h]) => (asks.length > 1 ? `<dt>${tr(...x.one)}</dt><dd>${esc(h)}</dd>` : `<p>${esc(h)}</p>`)).join('');
   return `<div class="flagrow">${t.kind === 'country' ? flag(item, 'large') : ''}<div class="grow"><p class="sol">${esc(name(o))}${other(o)}</p>${o.cap ? `<p>${tr('Capital', 'Hauptstadt')}: ${esc(tr(...o.cap))}${other({ en: o.cap[0], de: o.cap[1] })}</p>` : ''}</div>${sayButton(o.cap ? `${name(o)}, ${tr(...o.cap)}` : name(o))}</div>${o.note ? `<p class="small">${esc(tr(...o.note))}</p>` : ''}${about.length ? `<dl>${about.map((x) => `<dt>${tr(...x.one)}</dt><dd>${esc(name(answerOf(x, item)))}</dd>`).join('')}</dl>` : ''}${hints ? (asks.length > 1 ? `<dl>${hints}</dl>` : hints) : ''}${hooks}<div class="legend">${states}</div>`;
@@ -210,17 +208,20 @@ function card(t, item, raw) {
 
 // ---- starting and ending
 
-function start(mode, t) {
+function start(mode, t, repeat = false) {
   const region = (id) => { const v = document.getElementById(id).value; return regions(t).find((r) => r[0] === v)[2]; };
   let engine, section;
   if (mode === 'learn') {
     const list = t ? [t] : topics.filter(isOn);
-    engine = new Sitting({ topics: list, facts: store.facts, pairs: store.pairs, times: store.times, minutes: store.minutes, twins });
+    if (!list.length) return;
+    engine = new Sitting({ topics: list, facts: store.facts, pairs: store.pairs, mixed: store.mixed, times: store.times, minutes: store.minutes, twins, repeat });
     store.sittings++;
     navigator.storage?.persist?.().catch(() => {});
   } else if (mode === 'fill') { engine = { items: region('f-region') }; section = sectionOf(t, document.getElementById('f-region').value); }
   else if (mode === 'test') engine = new Test({ topic: t, items: region('t-region'), facts: store.facts });
-  else engine = new Practice({ topic: t, items: region('p-region'), form: document.getElementById('p-form')?.value });
+  else if (t) engine = new Practice({ topic: t, items: region('p-region'), form: document.getElementById('p-form')?.value });
+  else engine = new Practice({ entries: mode === 'hard' ? hardest() : mixups().flatMap(([x, a, b]) => [[x, a], [x, b]]), form: 'mix' });
+  if (!t && mode !== 'learn') mode = 'practice';
   pending = { mode, engine, t, section };
   go('#go');
 }
@@ -245,7 +246,7 @@ function route() {
   hush();
   if (where !== 'map') { map.onTap = () => {}; chosen = null; }
   if (where.startsWith('t=')) return importFrom(where.slice(2), () => go('#move'));
-  ({ '': home, topic: () => topicPage(a), settings, map: () => mapPage(a, b).catch(fail), go: play, done: donePage, move: () => { page(movePage(header)); background(topic('place')); } }[where] ?? home)();
+  ({ '': home, topic: () => topicPage(a), settings, stats: () => { page(statsPage(header, isOn)); background(plan().next ?? topic('place')); }, map: () => mapPage(a, b).catch(fail), go: play, done: donePage, move: () => { page(movePage(header)); background(topic('place')); } }[where] ?? home)();
 }
 const fail = (e) => { console.error(e); page(`${header('Map Trainer', '#')}<p>${tr('Something could not be loaded. Check the connection and try again.', 'Etwas konnte nicht geladen werden. Prüfe die Verbindung und versuch es noch mal.')}</p><button class="main" data-do="reload">${tr('Try again', 'Noch mal')}</button>`); };
 
@@ -257,9 +258,12 @@ root.addEventListener('click', (e) => {
   if (quiz) return quiz.act(what, v);
   if (what === 'go') return go(v);
   if (what === 'minutes') { store.minutes = +v; save(); return route(); }
-  if (what === 'learn') return start('learn', v && topic(v));
+  if (what === 'learn' || what === 'repeat') return start('learn', v && topic(v), what === 'repeat');
   if (what === 'practice' || what === 'test' || what === 'fill') return start(what, topic(v));
-  if (what === 'toggle') { store.on[v] = !isOn(topic(v)); save(); return route(); }
+  if (what === 'hard' || what === 'pairs') return start(what);
+  if (what === 'toggle') { store.on[v] = !isOn(topic(v)); save(); route(); return root.querySelector(`[data-do=toggle][data-v="${v}"]`)?.focus({ preventScroll: true }); }
+  if (what === 'all') { const ts = topics.filter((t) => (t.part ?? '') === v), any = ts.some(isOn); for (const t of ts) store.on[t.id] = !any; save(); return route(); }
+  if (what === 'day') return showDay(b);
   if (what === 'say') return speak(v);
   if (what === 'voice') { store.voice = !store.voice; save(); route(); return store.voice && speak(tr('Read every answer aloud', 'Jede Antwort vorlesen')); }
   if (what === 'calendar') return addToCalendar(v, document.getElementById('sitting').value, store.minutes);
@@ -267,6 +271,9 @@ root.addEventListener('click', (e) => {
   if (what === 'reset') { const s = document.getElementById('sure'); if (s.hidden) s.hidden = false; else { reset(); go('#'); } return; }
   moveAction(what, v, route);
 });
+const showDay = (e) => { const col = e.closest?.('.col'), out = document.getElementById('day'); if (col && out) { root.querySelectorAll('.col.shown').forEach((c) => c.classList.remove('shown')); col.classList.add('shown'); out.innerHTML = dayLine(col.dataset.v); } };
+root.addEventListener('pointerover', (e) => showDay(e.target));
+root.addEventListener('focusin', (e) => showDay(e.target));
 root.addEventListener('change', (e) => {
   const what = e.target.dataset.change, v = e.target.value;
   if (what === 'naming') { store.naming = v; save(); }
@@ -283,4 +290,4 @@ ui.lang = store.lang; document.documentElement.lang = ui.lang;
 load().then(route, fail);
 loadHooks();
 if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js').catch(() => {});
-window.trainer = { map, store, topics, get quiz() { return quiz; }, typing }; // for tests in the console
+window.trainer = { map, store, topics, count: counting, get quiz() { return quiz; }, typing }; // for tests in the console
