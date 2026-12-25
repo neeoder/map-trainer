@@ -41,7 +41,7 @@ const FIX = {
   'AU-NT': ['Northern Territory', 'Northern Territory', 'Nordterritorium'], 'AU-ACT': ['Australian Capital Territory', 'Australian Capital Territory', 'ACT', 'Hauptstadtterritorium', 'Australisches Hauptstadtterritorium'],
   'US-NM': ['New Mexico', 'New Mexico', 'Neumexiko'], 'US-PA': ['Pennsylvania', 'Pennsylvania', 'Pennsylvanien'], 'US-NC': ['North Carolina', 'North Carolina', 'Nordkarolina'], 'US-SC': ['South Carolina', 'South Carolina', 'Südkarolina'],
   'US-ND': ['North Dakota', 'North Dakota', 'Norddakota'], 'US-SD': ['South Dakota', 'South Dakota', 'Süddakota'], 'US-DC': ['Washington, D.C.', 'Washington, D.C.'],
-  'IN-OR': ['Odisha', 'Odisha', 'Orissa'], 'IN-AN': ['Andaman and Nicobar Islands', 'Andamanen und Nikobaren'], 'IN-DH': ['Dadra and Nagar Haveli and Daman and Diu', 'Dadra und Nagar Haveli und Daman und Diu', 'Daman and Diu', 'Daman und Diu'],
+  'IN-OR': ['Odisha', 'Odisha', 'Orissa'], 'IN-AN': ['Andaman and Nicobar Islands', 'Andamanen und Nikobaren', 'Andaman Islands', 'Andamanen'], 'IN-DH': ['Dadra and Nagar Haveli and Daman and Diu', 'Dadra und Nagar Haveli und Daman und Diu', 'Daman and Diu', 'Daman und Diu', 'Dadra and Nagar Haveli', 'Dadra und Nagar Haveli'],
 };
 
 // On the map, but not asked for: the capital district is not a state

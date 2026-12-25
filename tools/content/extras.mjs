@@ -393,7 +393,7 @@ Gibraltar|Gibraltar||GI`],
 Greenland|Grönland||GL
 Bermuda|Bermuda|Bermudas;Bermuda-Inseln|BM
 Puerto Rico|Puerto Rico||PR
-Saint Pierre and Miquelon|Saint-Pierre und Miquelon|St. Pierre und Miquelon|PM
+Saint Pierre and Miquelon|Saint-Pierre und Miquelon|St. Pierre und Miquelon;Saint Pierre;St. Pierre|PM
 Turks and Caicos Islands|Turks- und Caicosinseln|Turks and Caicos|TC
 Cayman Islands|Cayman Islands|Kaimaninseln;Caymaninseln|KY`],
       ['terr-ca', 'namerica', 'The small Caribbean ones', 'Die kleinen in der Karibik', `
@@ -426,7 +426,7 @@ Northern Mariana Islands|Nördliche Marianen|Northern Marianas|MP
 American Samoa|Amerikanisch-Samoa||AS
 Cook Islands|Cookinseln||CK
 Niue|Niue||NU
-Wallis and Futuna|Wallis und Futuna||WF
+Wallis and Futuna|Wallis und Futuna|Wallis|WF
 Norfolk Island|Norfolkinsel||NF`],
     ],
   },

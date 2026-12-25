@@ -3,6 +3,7 @@ import { ui, tr, name, loadView, loadLayer, loadFlags, places, answerOf, pairTex
 import { difference, known } from './hints.js';
 import { store, save } from './store.js';
 import { prepare, middle } from './map.js';
+import { speak, hush, canSpeak } from './voice.js';
 
 const DIRECT = 650; // ms until the next question follows a right answer
 export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -11,11 +12,19 @@ export const typing = () => (store.naming === 'auto' ? !touch() : store.naming =
 const ICON = {
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>', ok: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>', minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>', frame: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>',
-  back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>', say: '<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9.2a4 4 0 0 1 0 5.6M18 6.5a8 8 0 0 1 0 11"/></svg>',
 };
 export const icon = (n) => ICON[n].replace('<svg', '<svg class="ico" aria-hidden="true"');
 
+export const sayButton = (text) => (canSpeak() ? `<button class="round say" data-do="say" data-v="${esc(text)}" aria-label="${tr('Read aloud', 'Vorlesen')}">${icon('say')}</button>` : '');
 export const zoomButtons = () => `<div class="zoom"><button data-do="zoom" data-v="in" aria-label="${tr('Zoom in', 'Vergrößern')}">${icon('plus')}</button><button data-do="zoom" data-v="out" aria-label="${tr('Zoom out', 'Verkleinern')}">${icon('minus')}</button><button data-do="zoom" data-v="fit" aria-label="${tr('Back to the whole section', 'Zurück zum Ausschnitt')}">${icon('frame')}</button></div>`;
+
+/** What the question and the panel cover of the map. On a phone held sideways both stand in a column beside it. */
+export function covered(root, map, bottom) {
+  const at = (s) => root.querySelector(s)?.getBoundingClientRect(), column = at('.quiz');
+  if (column.width < map.w - 1) return { top: 0, bottom: 0, left: column.right, right: 0 };
+  return { top: (at('.ask') ?? at('.bar')).bottom + 4, bottom: bottom ?? map.h - at('.foot').top + 8, left: 0, right: 0 };
+}
 
 /** Puts the map of a topic's group on the screen. */
 export async function showMap(map, topic, group) {
@@ -37,13 +46,13 @@ export async function showMap(map, topic, group) {
 /** Everything on the map that belongs to an item. */
 export function partsOf(map, topic, item) {
   if (topic.kind === 'cont') return map.shapes.filter((s) => (s.part === 'RU~AS' ? 'AS' : map.view.continents[s.id]) === item).map((s) => s.part);
-  if (topic.kind === 'set') return topic.things[item].set;
+  if (topic.kind === 'set') return topic.things[item]?.set ?? [item]; // a country that is in none of the regions
   return [item];
 }
 
 export function anchorOf(map, topic, item) {
   if (topic.kind === 'cont') return map.view.labels[`c:${item}`];
-  if (topic.kind === 'set') { const l = topic.things[item].set.map((i) => map.anchor(i)).filter(Boolean); return l.length ? [l.reduce((a, p) => a + p[0], 0) / l.length, l.reduce((a, p) => a + p[1], 0) / l.length] : null; }
+  if (topic.kind === 'set') { const l = partsOf(map, topic, item).map((i) => map.anchor(i)).filter(Boolean); return l.length ? [l.reduce((a, p) => a + p[0], 0) / l.length, l.reduce((a, p) => a + p[1], 0) / l.length] : null; }
   if (map.layer?.type === 'dots') { const d = map.layer.items.find((i) => i.id === item); return d && [d.x, d.y]; }
   if (map.layer) { const s = map.layer.shapes.find((i) => i.id === item); return s && middle(s); }
   return map.anchor(item);
@@ -61,20 +70,20 @@ export class Quiz {
   }
 
   close() {
-    clearTimeout(this.timer); this.closed = true;
+    clearTimeout(this.timer); this.closed = true; hush();
     document.removeEventListener('keydown', this.key); document.removeEventListener('visibilitychange', this.hide);
     this.map.onTap = () => {}; this.map.pulse = null; this.map.clearMarks();
   }
 
   async next() {
-    clearTimeout(this.timer);
+    clearTimeout(this.timer); hush();
     const now = performance.now();
     if (this.q) this.engine.addTime(Math.min(now - this.last - this.away, 60000));
     this.last = now;
     const q = this.engine.next();
     if (!q) return this.finish();
     const { map } = this, group = q.topic.group.get(q.item);
-    Object.assign(this, { q, phase: 'load', typed: '', given: null, result: null, said: null, options: null, on: null, typo: false, country: null });
+    Object.assign(this, { q, phase: 'load', typed: '', given: null, result: null, said: null, options: null, on: null, typo: false, country: null, heard: false });
     if (q.topic.id === 'flag') await loadFlags();
     const v = await showMap(map, q.topic, group);
     if (this.closed) return;
@@ -86,22 +95,24 @@ export class Quiz {
     if (q.form !== 'tap' && q.topic.id !== 'flag') this.colour(q.item, map.colors.accent, true);
     this.phase = 'ask';
     this.render();
-    const box = this.root.querySelector('.ask').getBoundingClientRect(), foot = this.root.querySelector('.foot').getBoundingClientRect();
-    map.setInset({ top: box.bottom + 4, bottom: q.form === 'multi' ? map.h - foot.top + 6 : q.form === 'tap' ? 70 : 132, left: 0, right: 0 });
+    map.setInset(covered(this.root, map, q.form === 'multi' ? undefined : q.form === 'tap' ? 70 : 132));
     map.fit(this.frame(v, group, q));
     this.root.querySelector('input')?.focus({ preventScroll: true });
     this.t0 = performance.now(); this.away = 0; map.moved = 0; this.firstKey = 0;
   }
 
-  /** The group's part of the map; for later questions wider, as long as the places stay large enough to tell apart. */
+  /** The group's part of the map; for later questions wider, as long as the places stay large enough and far enough apart. */
   frame(v, group, q) {
     if (q.topic.id === 'nb') return this.around(q.item, q.topic.set(q.item));
-    const tight = group.frame ?? v.frames[group.id], all = v.frames.all;
-    if (!tight || q.phase === 'test') return all;
-    if (group.frame) return tight;
-    const { map } = this, sizes = group.items.map((i) => Math.sqrt(map.shapes.find((s) => s.id === i)?.area ?? 0)).sort((a, b) => a - b), mid = sizes[sizes.length >> 1];
-    let t = q.phase === 'recheck' ? 1 : q.phase === 'open' && q.right ? 0.4 : 0;
-    for (; t > 0; t -= 0.15) { const f = tight.map((x, i) => x + (all[i] - x) * t); if (map.target(f).k * mid >= 17) return f; }
+    const { map } = this, t = q.topic, all = v.frames.all, tight = group.frame ?? v.frames[group.id] ?? all, test = q.phase === 'test';
+    if (group.frame && !test) return tight;
+    const middle = (i) => anchorOf(map, t, i), at = middle(q.item);
+    const gap = at ? Math.min(...t.items.filter((i) => i !== q.item).map(middle).filter(Boolean).map((p) => Math.hypot(p[0] - at[0], p[1] - at[1]))) : 1e9;
+    const sizes = group.items.map((i) => Math.sqrt(map.shapes.find((s) => s.id === i)?.area ?? 1e9)).sort((x, y) => x - y), size = sizes[sizes.length >> 1];
+    for (let w = test || q.phase === 'recheck' ? 1 : q.phase === 'open' && q.right ? 0.4 : 0; w > 0; w -= 0.15) {
+      const f = tight.map((x, i) => x + (all[i] - x) * w), { k } = map.target(f);
+      if (k * size >= 17 && k * gap >= 17 && (!at || (at[0] > f[0] && at[0] < f[2] && at[1] > f[1] && at[1] < f[3]))) return f;
+    }
     return tight;
   }
 
@@ -154,18 +165,24 @@ export class Quiz {
     this.phase = right ? 'right' : 'wrong';
     this.reveal();
     this.render();
+    const talk = this.readOut();
     if (right) {
       if (navigator.vibrate && touch()) navigator.vibrate(12);
       const note = this.result.known && q.topic.id === 'cap' && thing(q.topic, q.item).note;
-      this.timer = setTimeout(() => this.next(), note ? 3200 : this.typo ? 2200 : q.topic.only === 'name' && typing() ? 1800 : q.form !== 'tap' ? DIRECT + 350 : DIRECT);
+      this.timer = setTimeout(async () => { await talk; if (this.q === q && this.phase === 'right' && !this.closed) this.next(); }, note ? 3200 : this.typo ? 2200 : q.topic.only === 'name' && typing() ? 1800 : q.form !== 'tap' ? DIRECT + 350 : DIRECT);
     } else if (q.form !== 'pick' || map.view) {
       // make sure that the right place is in sight and not behind the panel
-      const a = anchorOf(map, q.topic, q.item), panel = this.root.querySelector('.foot').getBoundingClientRect();
-      map.setInset({ ...map.inset, bottom: map.h - panel.top + 8 });
-      if (a) { const [x, y] = map.toScreen(...a), f = map.free(); if (x < 24 || x > map.w - 24 || y < f.y + 20 || y > f.y + f.h - 20) map.fly({ ...map.cam, x: a[0], y: a[1] }, 300); }
+      const a = anchorOf(map, q.topic, q.item);
+      map.setInset(covered(this.root, map));
+      if (a) { const [x, y] = map.toScreen(...a), f = map.free(); if (x < f.x + 24 || x > map.w - 24 || y < f.y + 20 || y > f.y + f.h - 20) map.fly({ ...map.cam, x: a[0], y: a[1] }, 300); }
       if (q.topic.id === 'nb') map.fit(map.lastFrame, 300);
     }
   }
+
+  spoken() { const { topic: t, item } = this.q; return t.only === 'multi' ? name(thing(t, item)) : pairText(t, item).replace(': ', ', '); }
+
+  /** Reads the answer aloud, once, if that is switched on. */
+  readOut() { if (!store.voice || this.heard) return null; this.heard = true; return speak(this.spoken()); }
 
   /** Shows the right place, and what was tapped or named instead. */
   reveal() {
@@ -218,8 +235,7 @@ export class Quiz {
       if (p) { pts.push(p); map.labels.push({ x: p[0], y: p[1], text: name(q.topic.capital ? answerOf(q.topic, i) : thing(q.topic, i)), color, big: true }); }
     }
     this.render();
-    const foot = this.root.querySelector('.foot').getBoundingClientRect();
-    map.setInset({ top: this.root.querySelector('.bar').getBoundingClientRect().bottom, bottom: map.h - foot.top + 8, left: 0, right: 0 });
+    map.setInset(covered(this.root, map));
     if (pts.length === 2) {
       const span = Math.max(Math.abs(pts[0][0] - pts[1][0]), Math.abs(pts[0][1] - pts[1][1]), 500), x = (pts[0][0] + pts[1][0]) / 2, y = (pts[0][1] + pts[1][1]) / 2;
       map.fly(map.target([x - span, y - span * 0.8, x + span, y + span * 0.8]), 380);
@@ -247,7 +263,8 @@ export class Quiz {
       const b = this.root.querySelector('[data-do=check]'); b.textContent = this.checkText(); b.disabled = !this.on.size && !this.q.topic.none;
       return;
     }
-    if (what === 'reveal') { if (this.phase === 'ask') { this.firstKey = performance.now(); this.phase = 'revealed'; this.render(); } return; }
+    if (what === 'reveal') { if (this.phase === 'ask') { this.firstKey = performance.now(); this.phase = 'revealed'; this.render(); this.readOut(); } return; }
+    if (what === 'say') return speak(value);
     if (what === 'knew') return this.phase === 'revealed' && this.answer(value === '1');
     if (what === 'pick') return this.phase === 'ask' && this.answer(value === this.q.item, value === this.q.item ? null : value);
     if (what === 'go') return this.go();
@@ -338,7 +355,7 @@ export class Quiz {
       if (typing()) return `<div class="answer"><input type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="${tr('Your answer', 'Deine Antwort')}" placeholder="${t.field ? tr(...t.field) : tr('Type the name', 'Namen eintippen')}"><button class="main" data-do="check">${tr('Check', 'Prüfen')}</button><button class="ghost" data-do="show">${tr("Don't know", 'Weiß ich nicht')}</button></div>`;
       return `<button class="main wide" data-do="reveal">${t.only ? tr('Show the answer', 'Antwort zeigen') : tr('Show the name', 'Namen zeigen')}</button><p class="dim">${tr('Think of it first.', 'Überleg erst selbst.')}</p>`;
     }
-    if (phase === 'revealed') return `<div class="panel"><p class="sol">${esc(pair)}</p><div class="two"><button data-do="knew" data-v="0">${tr("Didn't know", 'Nicht gewusst')}</button><button class="main" data-do="knew" data-v="1">${tr('Knew it', 'Gewusst')}</button></div></div>`;
+    if (phase === 'revealed') return `<div class="panel"><div class="solrow"><p class="sol">${esc(pair)}</p>${sayButton(this.spoken())}</div><div class="two"><button data-do="knew" data-v="0">${tr("Didn't know", 'Nicht gewusst')}</button><button class="main" data-do="knew" data-v="1">${tr('Knew it', 'Gewusst')}</button></div></div>`;
     if (phase === 'right') return result?.slow ? `<p class="pill">${tr('Right, but slow. It comes again.', 'Richtig, aber langsam. Kommt noch mal.')}</p>` : this.typo ? `<p class="pill">${tr('Right. Spelling:', 'Richtig. Schreibweise:')} <b>${esc(name(answerOf(t, q.item)))}</b></p>` : t.id === 'cap' && result?.known && o.note ? `<p class="pill">${esc(tr(...o.note))}</p>` : '';
     if (phase === 'mixup') {
       const { a, b } = result.mixup, text = difference(t, a, b, (i) => anchorOf(this.map, t, i), true);
@@ -353,7 +370,7 @@ export class Quiz {
     const hook = store.notes[q.key], hint = other && known(t, q.item, given) ? '' : hookOf(t, q.item), set = this.on ? t.set(q.item) : [], names = (l) => esc(l.map((i) => name(t.option(i))).join(', '));
     const extra = [...(this.on ?? [])].filter((i) => !set.includes(i)), missing = this.on?.size ? set.filter((i) => !this.on.has(i)) : [];
     return `<div class="panel miss">${title ? `<p class="no">${icon('x')}<span>${esc(title)}</span></p>` : ''}${extra.length ? `<p class="no">${icon('x')}<span>${tr('Wrong', 'Falsch')}: ${names(extra)}</span></p>` : ''}${missing.length ? `<p class="warnline">${tr('Missing', 'Fehlt')}: ${names(missing)}</p>` : ''}
-      <p class="sol">${t.id === 'flag' && other ? `${flag(q.item)} ` : ''}${esc(pair)}${t.id === 'flag' && other ? `<span class="vs">${flag(given)} ${esc(name(other))}</span>` : ''}</p>
+      <div class="solrow"><p class="sol">${t.id === 'flag' && other ? `${flag(q.item)} ` : ''}${esc(pair)}${t.id === 'flag' && other ? `<span class="vs">${flag(given)} ${esc(name(other))}</span>` : ''}</p>${sayButton(this.spoken())}</div>
       ${text ? `<p>${esc(text)}</p>` : ''}${t.id === 'cap' && o.note ? `<p>${esc(tr(...o.note))}</p>` : ''}${t.hint?.(q.item) ? `<p>${esc(name(t.hint(q.item)))}</p>` : ''}${hint ? `<p>${esc(hint)}</p>` : ''}${hook && !result.parked ? `<p class="mine">${esc(hook)}</p>` : ''}
       ${result.parked ? `<p class="warnline">${tr('Five misses: this one rests until next time.', 'Fünf Fehler: Das ruht jetzt bis zum nächsten Mal.')}</p><input class="hook" data-key="${q.key}" value="${esc(hook ?? '')}" maxlength="140" placeholder="${tr('Your own memory hook, if you like', 'Eigene Eselsbrücke, wenn du magst')}">` : ''}
       <div class="two">${(given || wrote || this.on?.size) && this.mode === 'learn' && q.phase !== 'drill' ? `<button data-do="slip">${tr('That was a slip', 'Vertippt')}</button>` : ''}<button class="main" data-do="go">${tr('Next', 'Weiter')}</button></div>

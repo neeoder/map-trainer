@@ -3,10 +3,12 @@ import { ui, tr, name, load, topics, topic, places, VIEWS, loadFlags, loadHooks,
 import { MapView } from './map.js';
 import { Sitting, Test, Practice, level, isDue, passes, RECHECK_AFTER } from './learn.js';
 import { known } from './hints.js';
-import { Quiz, showMap, partsOf, anchorOf, icon, esc, langSwitch, typing } from './quiz.js';
+import { Quiz, showMap, partsOf, anchorOf, icon, esc, langSwitch, sayButton, typing } from './quiz.js';
 import { Fill, sectionOf } from './fill.js';
 import { store, save, reset, broken } from './store.js';
 import { movePage, moveAction, importFrom } from './move.js';
+import { speak, hush, canSpeak } from './voice.js';
+import { tomorrow, addToCalendar } from './calendar.js';
 
 const root = document.getElementById('ui');
 const css = getComputedStyle(document.documentElement), color = (n) => css.getPropertyValue(`--${n}`).trim();
@@ -100,8 +102,9 @@ function topicPage(id) {
 
 function settings() {
   const o = (v, n) => `<option value="${v}" ${store.naming === v ? 'selected' : ''}>${n}</option>`;
-  page(`${header(tr('Settings', 'Einstellungen'), '#')}
+  page(`${header(tr('Settings', 'Optionen'), '#')}
     <section><h2>${tr('When you have to name a place', 'Wenn du einen Ort benennen sollst')}</h2><select data-change="naming">${o('auto', tr('Type on the PC, think on the phone', 'Am PC tippen, am Handy denken'))}${o('type', tr('Always type', 'Immer tippen'))}${o('think', tr('Always think, then compare', 'Immer denken, dann vergleichen'))}</select></section>
+    <section><h2>${tr('Voice', 'Stimme')}</h2><button class="switch" role="switch" aria-checked="${!!store.voice}" data-do="voice">${tr('Read every answer aloud', 'Jede Antwort vorlesen')}</button>${canSpeak() ? '' : `<p class="warnline">${tr('This device has no English voice.', 'Dieses Gerät hat keine deutsche Stimme.')}</p>`}</section>
     <section><h2>${tr('Progress', 'Fortschritt')}</h2><p>${tr('It is stored only in this browser.', 'Er liegt nur in diesem Browser.')}</p><nav class="links">${link('#move', tr('Move or back up', 'Übertragen, sichern'))}<button data-do="reset">${tr('Delete everything', 'Alles löschen')}</button></nav><p class="warnline" id="sure" hidden>${tr('This cannot be undone. Press again to delete all progress.', 'Das lässt sich nicht rückgängig machen. Noch mal drücken, um alles zu löschen.')}</p></section>
     <section><h2>${tr('About', 'Über')}</h2><p class="small dim">${tr('Borders and places: Natural Earth. Flags: flag-icons by Panayiotis Lipiridis (MIT). Font: Geist (OFL). 197 countries: the 193 members of the United Nations plus Vatican City, Palestine, Kosovo and Taiwan.', 'Grenzen und Orte: Natural Earth. Flaggen: flag-icons von Panayiotis Lipiridis (MIT). Schrift: Geist (OFL). 197 Länder: die 193 Mitglieder der Vereinten Nationen und dazu Vatikanstadt, Palästina, Kosovo und Taiwan.')}</p></section>`);
   background(topic('place'));
@@ -117,7 +120,8 @@ function donePage() {
       <section><div class="tiles"><div><b>${s.learned.length}</b><span class="dim">${tr('newly learned', 'neu gelernt')}</span></div><div><b>${s.known.length}</b><span class="dim">${tr('already known', 'schon gewusst')}</span></div><div><b>${s.checked ? `${s.checkedRight} / ${s.checked}` : '0'}</b><span class="dim">${tr('re-checks right', 'Kontrollen richtig')}</span></div><div><b>${spent}</b><span class="dim">${tr('minutes', 'Minuten')}</span></div></div></section>
       ${s.parked.length ? `<section><h2>${tr('Resting until next time', 'Ruht bis zum nächsten Mal')}</h2><div class="list">${s.parked.map(what).join('')}</div></section>` : ''}
       ${engine.s.open.size ? `<section><h2>${tr('Not finished, first in line next time', 'Nicht fertig, kommt nächstes Mal zuerst')}</h2><div class="list">${[...engine.s.open.keys()].map(what).join('')}</div></section>` : ''}
-      <section><p>${tr('What you learned today is re-checked in a later sitting, from four hours on. A night in between is even better.', 'Was du heute gelernt hast, wird in einer späteren Sitzung kontrolliert, frühestens nach vier Stunden. Noch besser ist eine Nacht dazwischen.')}</p>${p.next ? `<button data-do="learn">${tr(`Another ${store.minutes} minutes`, `Noch ${store.minutes} Minuten`)}</button>` : ''}<button class="main" data-do="go" data-v="#">${tr('To the first page', 'Zur Startseite')}</button></section>`);
+      <section><p>${tr('What you learned today is re-checked in a later sitting, from four hours on. A night in between is even better.', 'Was du heute gelernt hast, wird in einer späteren Sitzung kontrolliert, frühestens nach vier Stunden. Noch besser ist eine Nacht dazwischen.')}</p>${p.next ? `<button data-do="learn">${tr(`Another ${store.minutes} minutes`, `Noch ${store.minutes} Minuten`)}</button>` : ''}<button class="main" data-do="go" data-v="#">${tr('To the first page', 'Zur Startseite')}</button></section>
+      <section><h2>${tr('Put the next sitting into your calendar', 'Die nächste Sitzung in den Kalender eintragen')}</h2><input class="field" id="sitting" type="datetime-local" value="${tomorrow()}" aria-label="${tr('Day and time', 'Tag und Uhrzeit')}"><div class="two"><button data-do="calendar" data-v="google">Google ${tr('Calendar', 'Kalender')}</button><button data-do="calendar" data-v="file">${tr('Calendar file', 'Kalenderdatei')}</button></div></section>`);
     background(p.next ?? topic('place'));
   } else if (mode === 'test') {
     const miss = engine.results.filter((r) => !r.right), all = engine.results.length;
@@ -163,7 +167,8 @@ async function mapPage(id, viewId) {
       ${vs.length > 1 ? `<select data-change="view" aria-label="${tr('Section', 'Ausschnitt')}">${vs.map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${name(VIEWS.find((y) => y.id === x))}</option>`).join('')}</select>` : ''}
       <select data-change="colour" aria-label="${tr('Colours show', 'Farben zeigen')}">${topics.map((x) => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${name(x)}</option>`).join('')}</select><span class="space"></span>${langSwitch()}</div>
     <div class="under foot"><div class="panel" id="card">${legend()}<p class="dim">${tr('Tap a place to see what it is.', 'Tippe auf einen Ort, um zu sehen, was es ist.')}</p></div></div>`;
-  map.setInset({ top: root.querySelector('.tabs').offsetHeight + 4, bottom: root.querySelector('.foot').offsetHeight + 8, left: 0, right: 0 });
+  const room = () => { const p = root.querySelector('.under').getBoundingClientRect(), top = root.querySelector('.tabs').offsetHeight + 4; map.setInset(p.width < map.w - 1 ? { top, left: p.right, right: 0, bottom: 0 } : { top, bottom: p.height + 8, left: 0, right: 0 }); };
+  room();
   map.fit(map.view.frames.all, 0);
   paintKnown(st);
   const show = (tapped) => {
@@ -177,8 +182,8 @@ async function mapPage(id, viewId) {
     if (a) map.labels.push({ x: a[0], y: a[1], text: o ? name(o) : tappedName(raw), color: COLORS.accent, big: true });
     map.draw();
     document.getElementById('card').innerHTML = card(st, item, raw);
-    map.setInset({ ...map.inset, bottom: root.querySelector('.foot').offsetHeight + 8 });
-    if (a) { const [x, y] = map.toScreen(...a), f = map.free(); if (y > f.y + f.h - 24 || y < f.y + 20 || x < 24 || x > map.w - 24) map.fly({ ...map.cam, x: a[0], y: a[1] }, 300); }
+    room();
+    if (a) { const [x, y] = map.toScreen(...a), f = map.free(); if (y > f.y + f.h - 24 || y < f.y + 20 || x < f.x + 24 || x > map.w - 24) map.fly({ ...map.cam, x: a[0], y: a[1] }, 300); }
   };
   map.onTap = (x, y) => {
     const raw = map.hit(x, y);
@@ -199,7 +204,7 @@ function card(t, item, raw) {
   const states = asks.map((id) => { const l = level(store.facts[`${id}:${item}`]); return `<span><i class="${l}"></i>${name(topic(id))}: ${tr(...LEVELS[l])}</span>`; }).join('');
   const hooks = asks.map((id) => store.notes[`${id}:${item}`]).filter(Boolean).map((n) => `<p class="mine">${esc(n)}</p>`).join('');
   const hints = asks.map((id) => [topic(id), hookOf(topic(id), item)]).filter((x) => x[1]).map(([x, h]) => (asks.length > 1 ? `<dt>${tr(...x.one)}</dt><dd>${esc(h)}</dd>` : `<p>${esc(h)}</p>`)).join('');
-  return `<div class="flagrow">${t.kind === 'country' ? flag(item, 'large') : ''}<div><p class="sol">${esc(name(o))}${other(o)}</p>${o.cap ? `<p>${tr('Capital', 'Hauptstadt')}: ${esc(tr(...o.cap))}${other({ en: o.cap[0], de: o.cap[1] })}</p>` : ''}</div></div>${o.note ? `<p class="small">${esc(tr(...o.note))}</p>` : ''}${about.length ? `<dl>${about.map((x) => `<dt>${tr(...x.one)}</dt><dd>${esc(name(answerOf(x, item)))}</dd>`).join('')}</dl>` : ''}${hints ? (asks.length > 1 ? `<dl>${hints}</dl>` : hints) : ''}${hooks}<div class="legend">${states}</div>`;
+  return `<div class="flagrow">${t.kind === 'country' ? flag(item, 'large') : ''}<div class="grow"><p class="sol">${esc(name(o))}${other(o)}</p>${o.cap ? `<p>${tr('Capital', 'Hauptstadt')}: ${esc(tr(...o.cap))}${other({ en: o.cap[0], de: o.cap[1] })}</p>` : ''}</div>${sayButton(o.cap ? `${name(o)}, ${tr(...o.cap)}` : name(o))}</div>${o.note ? `<p class="small">${esc(tr(...o.note))}</p>` : ''}${about.length ? `<dl>${about.map((x) => `<dt>${tr(...x.one)}</dt><dd>${esc(name(answerOf(x, item)))}</dd>`).join('')}</dl>` : ''}${hints ? (asks.length > 1 ? `<dl>${hints}</dl>` : hints) : ''}${hooks}<div class="legend">${states}</div>`;
 }
 
 // ---- starting and ending
@@ -236,6 +241,7 @@ function play() {
 function route() {
   const [where, a, b] = location.hash.slice(1).split('/');
   if (where !== 'go' && quiz) quiz.finish(true);
+  hush();
   if (where !== 'map') { map.onTap = () => {}; chosen = null; }
   if (where.startsWith('t=')) return importFrom(where.slice(2), () => go('#move'));
   ({ '': home, topic: () => topicPage(a), settings, map: () => mapPage(a, b).catch(fail), go: play, done: donePage, move: () => { page(movePage(header)); background(topic('place')); } }[where] ?? home)();
@@ -253,6 +259,9 @@ root.addEventListener('click', (e) => {
   if (what === 'learn') return start('learn', v && topic(v));
   if (what === 'practice' || what === 'test' || what === 'fill') return start(what, topic(v));
   if (what === 'toggle') { store.on[v] = !isOn(topic(v)); save(); return route(); }
+  if (what === 'say') return speak(v);
+  if (what === 'voice') { store.voice = !store.voice; save(); route(); return store.voice && speak(tr('Read every answer aloud', 'Jede Antwort vorlesen')); }
+  if (what === 'calendar') return addToCalendar(v, document.getElementById('sitting').value, store.minutes);
   if (what === 'reload') return location.reload();
   if (what === 'reset') { const s = document.getElementById('sure'); if (s.hidden) s.hidden = false; else { reset(); go('#'); } return; }
   moveAction(what, v, route);

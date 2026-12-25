@@ -1,0 +1,171 @@
+// Run in the browser console of the local site: plays like a person, only faster, and checks every screen on the way.
+//   const P = await import('/tools/play-test.js');
+//   await P.everything('de')              every place of every topic: once missed, once named right
+//   await P.learn({ minutes: 30 })        one sitting of Learn from the first page to the summary
+//   await P.finalTest('place', 'sa')      the final test of a region
+// Overwrites the progress that is stored for this address.
+const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const perf = performance.now.bind(performance), date = Date.now.bind(Date), media = window.matchMedia.bind(window);
+let skew = 0;
+performance.now = () => perf() + skew; Date.now = () => date() + skew;
+window.matchMedia = (q) => (q.includes('reduced-motion') ? { matches: true } : media(q)); // no camera flights, so that everything can be checked at once
+Element.prototype.setPointerCapture = () => {};
+export const later = (ms) => { skew += ms; };
+
+const { store, save, reset } = await import('/js/store.js');
+const { answerOf, name, thing, ui, pairText } = await import('/js/data.js');
+const { anchorOf, partsOf } = await import('/js/quiz.js');
+export const problems = [];
+const errors = []; addEventListener('error', (e) => errors.push(e.message)); addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
+let where = '';
+const bad = (text) => { const t = `${where}: ${text}`; if (!problems.includes(t)) problems.push(t); };
+
+function tap(p) {
+  const o = { bubbles: true, clientX: p[0], clientY: p[1], pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0 }, c = $('#stage canvas');
+  c.dispatchEvent(new PointerEvent('pointerdown', o)); c.dispatchEvent(new PointerEvent('pointerup', o));
+}
+const press = (sel) => { const b = $(sel); if (!b) return bad(`no button ${sel}`); b.click(); return true; };
+const key = (e, k) => e.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+
+/** Things that are always wrong, whatever is on the screen. */
+export function look() {
+  const text = $('#ui').innerText, odd = /undefined|NaN|\[object|\bnull\b|: *$/m.exec(text);
+  if (odd) bad(`strange text "${text.slice(Math.max(0, odd.index - 30), odd.index + 20).replace(/\n/g, ' / ')}"`);
+  for (const e of $$('#ui button, #ui p, #ui .big, #ui select, #ui input, #ui h1, #ui .flag')) {
+    const r = e.getBoundingClientRect(); if (!r.width) continue;
+    if (r.right > innerWidth + 1 || r.left < -1) bad(`too wide: ${e.className || e.tagName} "${e.textContent.slice(0, 30)}"`);
+    if (e.tagName === 'BUTTON' && r.height < 34) bad(`small button "${e.textContent.slice(0, 30)}"`);
+    if (e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1) bad(`text wider than its button: "${e.textContent.slice(0, 40)}"`);
+  }
+  const ask = $('.quiz .ask'), foot = $('.quiz .foot');
+  if (ask && foot) {
+    const a = ask.getBoundingClientRect(), f = foot.getBoundingClientRect();
+    if (f.height && f.top < a.bottom + (beside() ? 0 : 60)) bad(`only ${Math.round(f.top - a.bottom)} px of map left (${trainer.quiz?.phase})`);
+    if (f.bottom > innerHeight + 1 && !beside()) bad('the lower panel leaves the screen');
+  }
+  while (errors.length) bad(`error: ${errors.shift()}`);
+}
+const beside = () => $('.quiz').getBoundingClientRect().width < innerWidth - 1; // a phone held sideways
+const free = () => { if (beside()) return { left: $('.quiz').getBoundingClientRect().right, top: 0, bottom: innerHeight }; const a = ($('.quiz .ask') ?? $('.quiz .bar')).getBoundingClientRect().bottom, f = $('.quiz .foot').getBoundingClientRect(); return { left: 0, top: a, bottom: f.height ? f.top : innerHeight }; };
+const sight = (p, slack = 0) => { const f = free(); return p && p[0] >= f.left - slack && p[0] <= innerWidth + slack && p[1] >= f.top - slack && p[1] <= f.bottom + slack; };
+
+/** Answers the question on the screen with real taps, clicks and keys. Returns what came of it. */
+export function answer(right) {
+  const quiz = trainer.quiz, { map } = trainer, { q } = quiz, t = q.topic, at = () => { const a = anchorOf(map, t, q.item); return a && map.toScreen(...a); };
+  look();
+  if (quiz.phase === 'mixup') { press('[data-do=go]'); return 'mixup'; }
+  if (q.form === 'tap') {
+    if (!sight(at())) bad('the place is not in sight');
+    if (right) tap(t.kind === 'set' ? map.toScreen(...map.anchor(t.things[q.item].set[0])) : at()); // the middle of a region may lie outside of it
+    else {
+      const mine = new Set(partsOf(map, t, q.item)), others = t.items.filter((i) => i !== q.item && !partsOf(map, t, i).some((x) => mine.has(x))).map((i) => { const a = anchorOf(map, t, i); return [i, a && map.toScreen(...a)]; }).filter(([, p]) => sight(p, -8) && map.hit(...p));
+      const o = others.sort((a, b) => Math.hypot(a[1][0] - at()[0], a[1][1] - at()[1]) - Math.hypot(b[1][0] - at()[0], b[1][1] - at()[1])).find(([, p]) => Math.hypot(p[0] - at()[0], p[1] - at()[1]) > 24);
+      if (o) tap(o[1]); else press('[data-do=show]');
+      if (quiz.phase === 'right') return 'lies inside'; // the Adriatic is a part of the Mediterranean
+    }
+  } else if (q.form === 'multi') {
+    const set = t.set(q.item), wrong = quiz.options.find((i) => !set.includes(i));
+    for (const i of set) press(`[data-do=flip][data-v="${i}"]`);
+    if (!right) press(`[data-do=flip][data-v="${wrong ?? set[0]}"]`);
+    if ($('[data-do=check]').disabled) press('[data-do=show]'); else press('[data-do=check]');
+  } else if (quiz.options) press(`[data-do=pick][data-v="${right ? q.item : quiz.options.find((i) => i !== q.item)}"]`);
+  else if ($('.answer input')) {
+    const e = $('.answer input'); e.value = !right ? 'Xyzzy' : t.id === 'lang' ? name(answerOf(t, q.item)).split(/, | und | and /)[0] : name(answerOf(t, q.item));
+    key(e, 'Enter');
+  } else {
+    press('[data-do=reveal]'); look();
+    if (!$('.panel')?.innerText.includes(name(thing(t, q.item)))) bad('the shown answer is missing');
+    press(`[data-do=knew][data-v="${right ? 1 : 0}"]`);
+  }
+  return quiz.phase;
+}
+
+/** After the answer: is the solution there, in words and on the map? */
+function solution(right) {
+  const quiz = trainer.quiz, { map } = trainer, { q } = quiz, t = q.topic;
+  look();
+  if (quiz.phase !== (right ? 'right' : 'wrong')) return bad(`${quiz.phase} instead of ${right ? 'right' : 'wrong'} (${q.form})`);
+  const text = $('#ui').innerText;
+  if (!text.includes(name(thing(t, q.item)))) bad(`the name is missing after a ${quiz.phase} answer`);
+  if (!right && !text.includes(pairText(t, q.item).replace(/ +/g, ' '))) bad('the solution is missing in the panel');
+  const a = anchorOf(map, t, q.item);
+  if (!right && a && !sight(map.toScreen(...a), 12)) bad(`the solution is behind the panel (${q.form})`);
+}
+
+const start = async (id, form, items) => { // practice, but with a fixed list of questions
+  location.hash = `#topic/${id}`; await wait(60);
+  look();
+  if ($('#p-form')) $('#p-form').value = form;
+  press('[data-do=practice]'); await wait(30);
+  const quiz = trainer.quiz, t = trainer.topics.find((x) => x.id === id), list = [...items];
+  quiz.engine.next = function next() { const item = list.shift(); return item ? (this.q = { key: `${id}:${item}`, topic: t, item, phase: 'practice', form, place: null }) : null; };
+  await quiz.next();
+};
+
+export async function everything(lang, { only = null, naming = 'type' } = {}) {
+  Object.assign(store, { lang, naming, voice: false }); ui.lang = lang; save();
+  const t0 = perf(); let n = 0; const inside = [];
+  for (const t of trainer.topics) {
+    if (only && !only.includes(t.id)) continue;
+    for (const form of t.only ? [t.only] : t.id === 'flag' ? ['tap', 'name', 'pick'] : ['tap', 'name']) {
+      for (const right of form === 'tap' ? [false] : form === 'pick' ? [false] : [true, false]) {
+        await start(t.id, form, t.items);
+        while (trainer.quiz && !trainer.quiz.closed) {
+          const quiz = trainer.quiz, { item } = quiz.q;
+          where = `${lang} ${innerWidth} ${t.id}:${item} ${form}`;
+          const res = answer(right); n++;
+          if (res === 'lies inside') inside.push(`${t.id}:${item}`); else solution(right);
+          clearTimeout(quiz.timer);
+          await quiz.next();
+        }
+        await wait(20);
+      }
+    }
+  }
+  return { questions: n, seconds: Math.round((perf() - t0) / 1000), inside, problems: problems.length };
+}
+
+/** One sitting, started on the first page. `skill`: chance that a new fact is known; it rises with every question about it. */
+export async function learn({ minutes = 30, skill = 0.3, lang = 'de', naming = 'type', think = 3500, topic = null, slip = 0.1, grow = 0.28 } = {}) {
+  Object.assign(store, { lang, naming, minutes, voice: false }); ui.lang = lang; save();
+  location.hash = topic ? `#topic/${topic}` : '#'; await wait(150); where = `${lang} first page`; look();
+  press('.start'); await wait(60);
+  const seen = new Map(), t0 = perf(), forms = {}; let n = 0, slips = 0, mixups = 0, parked = 0;
+  while (trainer.quiz && !trainer.quiz.closed && n < 3000) {
+    const quiz = trainer.quiz, { q } = quiz;
+    where = `${lang} Learn ${q.key} ${q.form} ${q.phase}`;
+    const c = seen.get(q.key) ?? 0, right = Math.random() < Math.min(0.97, skill + c * grow); seen.set(q.key, c + 1);
+    later(think + Math.random() * 1500); forms[q.form] = (forms[q.form] ?? 0) + 1; n++;
+    const res = answer(right);
+    if (res !== 'lies inside' && res !== 'mixup') solution(right);
+    if (quiz.phase === 'wrong' && $('[data-do=slip]') && Math.random() < slip) { const m = quiz.engine.s.stats.wrong; press('[data-do=slip]'); slips++; if (quiz.engine.s.stats.wrong !== m - 1) bad('the slip still counts as a miss'); }
+    if (quiz.result?.parked) { parked++; const e = $('.hook'); if (!e) bad('no field for a memory hook'); else { e.value = 'Test'; e.dispatchEvent(new Event('change', { bubbles: true })); } }
+    later(1200);
+    clearTimeout(quiz.timer);
+    if (quiz.phase === 'wrong') { press('[data-do=go]'); if (quiz.phase === 'mixup') { mixups++; look(); press('[data-do=go]'); } } else await quiz.next();
+    for (let i = 0; i < 50 && !quiz.closed && quiz.phase !== 'ask'; i++) await wait(2);
+  }
+  await wait(120); where = `${lang} summary`; look();
+  return { questions: n, forms, slips, mixups, parked, seconds: Math.round((perf() - t0) / 1000), page: location.hash, summary: $('.sheet')?.innerText.slice(0, 700), problems: problems.length };
+}
+
+export async function finalTest(id, region = 'all', { skill = 0.8, lang = 'de' } = {}) {
+  Object.assign(store, { lang, naming: 'type', voice: false }); ui.lang = lang; save();
+  location.hash = `#topic/${id}`; await wait(100);
+  $('#t-region').value = region; press('[data-do=test]'); await wait(60);
+  let n = 0, wrong = 0;
+  while (trainer.quiz && !trainer.quiz.closed && n < 1000) {
+    const quiz = trainer.quiz, { q } = quiz; where = `${lang} test ${q.key}`;
+    const right = Math.random() < skill, i = quiz.engine.i;
+    answer(right); n++;
+    const last = quiz.engine.results.at(-1);
+    if (quiz.engine.i !== i + 1) bad('the test did not go on');
+    if (last && last.right !== right && right) bad('a right answer was counted as wrong');
+    if (last && !last.right) wrong++;
+    for (let k = 0; k < 50 && !quiz.closed && quiz.phase !== 'ask'; k++) await wait(2);
+  }
+  await wait(120); where = `${lang} test result`; look();
+  return { questions: n, wrong, page: location.hash, result: $('.sheet')?.innerText.slice(0, 300), problems: problems.length };
+}
+export const wipe = () => { reset(); Object.assign(store, { on: {}, times: {} }); save(); };

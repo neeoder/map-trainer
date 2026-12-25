@@ -2,7 +2,7 @@
 // Has the same buttons and methods as Quiz, so that app.js can treat both alike.
 import { ui, tr, name, answerOf, pairText } from './data.js';
 import { forms, allForms, far, allowed } from './typed.js';
-import { showMap, partsOf, anchorOf, zoomButtons, icon, esc, langSwitch } from './quiz.js';
+import { showMap, covered, partsOf, anchorOf, zoomButtons, icon, esc, langSwitch } from './quiz.js';
 
 const PAUSE = 1200; // "Niger" may become "Nigeria": it counts after this many ms without another letter, or with Enter
 
@@ -27,8 +27,7 @@ export class Fill {
     if (this.closed) return;
     map.pulse = null; map.onTap = () => this.focus();
     this.render();
-    const top = this.root.querySelector('.ask').getBoundingClientRect().bottom;
-    map.setInset({ top: top + 4, bottom: 70, left: 0, right: 0 });
+    map.setInset(covered(this.root, map, 70));
     map.fit(section.frame ?? (section.id && v.frames[section.id]) ?? v.frames.all, 0);
     this.focus();
   }
@@ -99,7 +98,7 @@ export class Fill {
     const put = (i, color) => { for (const p of partsOf(map, t, i)) map.paint.set(p, { fill: color }); const a = anchorOf(map, t, i); if (a) map.labels.push({ x: a[0], y: a[1], text: name(answerOf(t, i)), color, soft: true }); };
     if (over) for (const i of missing) put(i, c.warn);
     for (const i of [...found].reverse()) put(i, c.right);
-    if (over) { const top = this.root.querySelector('.foot').getBoundingClientRect().top; map.setInset({ ...map.inset, bottom: map.h - top + 8 }); map.fit(map.lastFrame, 300); }
+    if (over) { map.setInset(covered(this.root, map)); map.fit(map.lastFrame, 300); }
     map.draw();
   }
 }

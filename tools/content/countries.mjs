@@ -198,14 +198,14 @@ HT|Haiti|Haiti|Port-au-Prince|Port-au-Prince
 DO|Dominican Republic|Dominikanische Republik|Santo Domingo|Santo Domingo
 BS|Bahamas|Bahamas|Nassau|Nassau|The Bahamas` },
   { id: 'na-lesser', view: 'namerica', en: 'Lesser Antilles', de: 'Kleine Antillen', frame: [-64.3, 9.7, -58.7, 18.4], list: `
-KN|Saint Kitts and Nevis|St. Kitts und Nevis|Basseterre|Basseterre
-AG|Antigua and Barbuda|Antigua und Barbuda|St. John's|St. John's
+KN|Saint Kitts and Nevis|St. Kitts und Nevis|Basseterre|Basseterre|Saint Kitts;St. Kitts
+AG|Antigua and Barbuda|Antigua und Barbuda|St. John's|St. John's|Antigua
 DM|Dominica|Dominica|Roseau|Roseau
 LC|Saint Lucia|St. Lucia|Castries|Castries
 BB|Barbados|Barbados|Bridgetown|Bridgetown
 VC|Saint Vincent and the Grenadines|St. Vincent und die Grenadinen|Kingstown|Kingstown|Saint Vincent;St. Vincent
 GD|Grenada|Grenada|St. George's|St. George's
-TT|Trinidad and Tobago|Trinidad und Tobago|Port of Spain|Port of Spain` },
+TT|Trinidad and Tobago|Trinidad und Tobago|Port of Spain|Port of Spain|Trinidad` },
 
   { id: 'sa', view: 'samerica', en: 'South America', de: 'Südamerika', frame: [-82, -55.5, -34.5, 12.8], list: `
 CO|Colombia|Kolumbien|Bogotá|Bogotá

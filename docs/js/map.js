@@ -194,32 +194,42 @@ export class MapView {
     if (this.layer) return this.hitLayer(x, y, k, wanted);
     // the wanted place gets every tap that can be meant for it, also where rings and borders overlap
     const w = wanted && this.shapes.find((s) => s.id === wanted);
-    if (w) { if (contains(w, x, y)) return wanted; const a = this.isTiny(w) && this.anchor(wanted); if (a && Math.hypot(a[0] - x, a[1] - y) * k <= 9) return wanted; }
+    if (w && contains(w, x, y)) return wanted;
     let ring = null;
     for (const s of this.rings()) {
       const a = this.anchor(s.id); if (!a) continue;
       const d = Math.hypot(a[0] - x, a[1] - y) * k;
       if (d <= TOUCH && (!ring || d < ring.d)) ring = { id: s.id, d };
     }
+    const own = w && this.isTiny(w) && this.anchor(wanted), off = own ? Math.hypot(own[0] - x, own[1] - y) * k : 99;
+    if (off <= 9 && off <= (ring?.d ?? 9) + 4) return wanted;
     let inside = null;
     for (let i = this.shapes.length - 1; i >= 0 && !inside; i--) { const s = this.shapes[i]; if (contains(s, x, y)) inside = s; }
     if (ring && (ring.d < 11 || !inside || this.isTiny(inside))) return ring.id;
-    if (wanted && inside?.id !== wanted) for (const s of this.shapes) if (s.id === wanted && nearest(s, x, y, 7 / k) * k < 7) return wanted;
+    const far = inside ? Math.min(7, this.spare(inside)) : 7;
+    if (wanted && inside?.id !== wanted) for (const s of this.shapes) if (s.id === wanted && nearest(s, x, y, far / k) * k < far) return wanted;
     if (inside) return this.byPart ? inside.part : inside.id;
     let best = null;
     for (const s of this.shapes) { if (s.ctx) continue; const d = nearest(s, x, y, 16 / k) * k; if (d < 16 && (!best || d < best.d)) best = { id: this.byPart ? s.part : s.id, d }; }
     return best?.id ?? ring?.id ?? null;
   }
 
+  /** So many pixels along the inside of a border may still be meant for the neighbour: at most half the way to the middle. */
+  spare(s) {
+    const a = this.layer ? null : this.anchor(s.id);
+    s.depth ??= border(s, ...(a && contains(s, ...a) ? a : middle(s)));
+    return (s.depth * this.cam.k) / 2;
+  }
+
   hitLayer(x, y, k, wanted) {
     const L = this.layer;
-    if (L.type === 'dots') { let b = null; for (const p of L.items) { const d = Math.hypot(p.x - x, p.y - y) * k; if (p.id === wanted && d < 10) return wanted; if (d < 26 && (!b || d < b.d)) b = { id: p.id, d }; } return b?.id ?? null; }
+    if (L.type === 'dots') { let b = null, off = 99; for (const p of L.items) { const d = Math.hypot(p.x - x, p.y - y) * k; if (p.id === wanted) off = d; if (d < 26 && (!b || d < b.d)) b = { id: p.id, d }; } return off < 10 && off <= b.d + 4 ? wanted : b?.id ?? null; }
     if (L.type === 'line') { let b = null; for (const s of L.shapes) { const d = nearest(s, x, y, 22 / k) * k - (s.id === wanted ? 4 : 0); if (d < 18 && (!b || d < b.d)) b = { id: s.id, d }; } return b?.id ?? null; }
     // areas may overlap: the smaller one wins, the wanted one always; beside them the nearest one counts
     const small = (s) => Math.sqrt(s.area) * k < 30, w = wanted && L.shapes.find((s) => s.id === wanted);
     let b = null;
     for (const s of L.shapes) if (contains(s, x, y)) { if (s === w) return wanted; if (!b || s.area < b.area) b = s; }
-    if (w) { const far = b ? 8 : small(w) ? 18 : 12; if (nearest(w, x, y, far / k) * k < far) return wanted; }
+    if (w) { const far = b ? Math.min(8, this.spare(b)) : small(w) ? 18 : 12; if (nearest(w, x, y, far / k) * k < far) return wanted; }
     if (b) return b.id;
     for (const s of L.shapes) if (small(s)) { const d = nearest(s, x, y, 18 / k) * k; if (d < 18 && (!b || d < b.d)) b = { id: s.id, d }; }
     return b?.id ?? null;
@@ -339,7 +349,9 @@ const outline = (rings) => { const [a, b] = rings.map(decode); let d = `M${a[0]}
 const contains = (s, x, y) => { if (!s.closed || x < s.box[0] || x > s.box[2] || y < s.box[1] || y > s.box[3]) return false; let n = 0; for (const r of s.rings) if (inRing(r, x, y)) n++; return n % 2 === 1; };
 const nearest = (s, x, y, max) => {
   if (x < s.box[0] - max || x > s.box[2] + max || y < s.box[1] - max || y > s.box[3] + max) return Infinity;
-  if (contains(s, x, y)) return 0;
+  return contains(s, x, y) ? 0 : border(s, x, y);
+};
+const border = (s, x, y) => {
   let d = Infinity;
   for (const r of s.rings) for (let i = 2; i < r.length; i += 2) { const q = segDist(x, y, r[i - 2], r[i - 1], r[i], r[i + 1]); if (q < d) d = q; }
   return d;

@@ -13,6 +13,12 @@ const round = Math.round, projections = {}, maps = {}, topics = [];
 const proj = (v) => (projections[v] ??= makeProjection(VIEWS[v]));
 const map = (v) => (maps[v] ??= JSON.parse(fs.readFileSync(new URL(`map-${v}.json`, OUT))));
 const open = (r) => { const pts = []; let x = 0, y = 0; for (let i = 0; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; pts.push([x, y]); } return pts; };
+// Long edges are meant as straight lines on a flat map. Without points in between they would become arcs over the globe,
+// and the Indian Ocean would reach Antarctica.
+const dense = (c) => (typeof c[0][0] !== 'number' ? c.map(dense) : c.flatMap((q, i) => {
+  const p = c[i - 1], n = p && Math.abs(q[0] - p[0]) < 180 ? Math.ceil(Math.abs(q[0] - p[0])) : 1;
+  return n < 2 ? [q] : Array.from({ length: n }, (_, k) => [p[0] + ((q[0] - p[0]) * (k + 1)) / n, p[1] + ((q[1] - p[1]) * (k + 1)) / n]);
+}));
 const namesOf = (f) => [f.properties.name, f.properties.name_en, f.properties.NAME, f.properties.NAME_EN].filter(Boolean).map(plain);
 
 // the part of the map that shows all of these points, at least a tenth of the view wide
@@ -63,7 +69,7 @@ for (const x of EXTRAS) {
         if (missing.length) console.log(`${x.id} ${nEn}: not in the data: ${missing}`);
         const own = hits.find((f) => namesOf(f).includes(names[0])), theirs = own?.properties.name_de ?? own?.properties.NAME_DE;
         if (theirs && ![nDe, ...thing.alt].some((n) => plain(n) === plain(theirs))) console.log(`${x.id} ${nEn}: German name here "${nDe}", in the data "${theirs}"`);
-        for (const f of hits) feats.push({ key: id, geometry: f.geometry });
+        for (const f of hits) feats.push({ key: id, geometry: x.lines ? f.geometry : { ...f.geometry, coordinates: dense(f.geometry.coordinates) } });
       }
     }
     if (feats.length) {

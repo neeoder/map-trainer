@@ -1,6 +1,6 @@
 // Progress and settings, kept in this browser. Also turns the progress into a short code and back.
 const KEY = 'map-trainer';
-const blank = () => ({ v: 1, lang: (globalThis.navigator?.language ?? 'en').startsWith('de') ? 'de' : 'en', minutes: 30, naming: 'auto', on: {}, facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0 });
+const blank = () => ({ v: 1, lang: (globalThis.navigator?.language ?? 'en').startsWith('de') ? 'de' : 'en', minutes: 30, naming: 'auto', voice: false, on: {}, facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0 });
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } };
 
 export const store = Object.assign(blank(), read());
