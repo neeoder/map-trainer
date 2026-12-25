@@ -21,8 +21,10 @@ const errors = []; addEventListener('error', (e) => errors.push(e.message)); add
 let where = '';
 const bad = (text) => { const t = `${where}: ${text}`; if (!problems.includes(t)) problems.push(t); };
 
+/** Taps like a finger: whatever lies on top at that spot gets the tap, and that has to be the map. */
 function tap(p) {
-  const o = { bubbles: true, clientX: p[0], clientY: p[1], pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0 }, c = $('#stage canvas');
+  const o = { bubbles: true, clientX: p[0], clientY: p[1], pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0 }, c = document.elementFromPoint(p[0], p[1]) ?? document.body;
+  if (c !== $('#stage canvas')) bad(`a tap on the map lands on "${c.className || c.tagName}" (${trainer.quiz?.phase ?? 'no question'})`);
   c.dispatchEvent(new PointerEvent('pointerdown', o)); c.dispatchEvent(new PointerEvent('pointerup', o));
 }
 const press = (sel) => { const b = $(sel); if (!b) return bad(`no button ${sel}`); b.click(); return true; };

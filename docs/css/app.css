@@ -35,6 +35,7 @@ h2 { font-size: 15px; font-weight: 600; color: var(--dim); }
 #stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 #ui { position: fixed; inset: 0; pointer-events: none; }
 #ui > * { pointer-events: auto; }
+#ui > .quiz { pointer-events: none; } /* taps go through to the map; only its bars and panels catch them */
 
 .lang { display: flex; background: var(--raised); border-radius: 10px; padding: 3px; flex: none; }
 .lang button { min-height: 34px; min-width: 40px; padding: 0 9px; border-radius: 8px; background: none; color: var(--dim); font-size: 14px; }
@@ -83,7 +84,7 @@ select, .field, .answer input, .hook { width: 100%; min-height: 46px; border: 1p
 .list p { display: flex; gap: 8px; align-items: center; }
 
 /* ---- questions */
-.quiz { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
+.quiz { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; }
 .quiz > * > * { pointer-events: auto; }
 .bar { display: flex; align-items: center; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 10px 8px; background: var(--bg); }
 .track { flex: 1; height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
@@ -163,7 +164,8 @@ body:not(.moved) .zoom button[data-v=fit] { visibility: hidden; }
 @media (max-height: 520px) { .flag.large { --h: 58px; } .ask, .ask.withflag { min-height: 0; } }
 /* a phone held sideways: question and panel stand beside the map */
 @media (max-height: 520px) and (min-width: 600px) {
-  .quiz { right: auto; width: 380px; background: var(--bg); overflow-y: auto; pointer-events: auto; }
+  .quiz { right: auto; width: 380px; background: var(--bg); overflow-y: auto; }
+  #ui > .quiz { pointer-events: auto; }
   .quiz .panel { box-shadow: none; }
   .chips { max-height: none; }
   .zoom { position: fixed; }
