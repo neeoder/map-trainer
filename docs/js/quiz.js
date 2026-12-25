@@ -15,6 +15,8 @@ const ICON = {
 };
 export const icon = (n) => ICON[n].replace('<svg', '<svg class="ico" aria-hidden="true"');
 
+export const zoomButtons = () => `<div class="zoom"><button data-do="zoom" data-v="in" aria-label="${tr('Zoom in', 'Vergrößern')}">${icon('plus')}</button><button data-do="zoom" data-v="out" aria-label="${tr('Zoom out', 'Verkleinern')}">${icon('minus')}</button><button data-do="zoom" data-v="fit" aria-label="${tr('Back to the whole section', 'Zurück zum Ausschnitt')}">${icon('frame')}</button></div>`;
+
 /** Puts the map of a topic's group on the screen. */
 export async function showMap(map, topic, group) {
   const v = await loadView(group.view);
@@ -283,7 +285,7 @@ export class Quiz {
     this.root.innerHTML = `<div class="quiz is-${this.phase}">
       <div class="top">${this.bar()}
       ${this.phase === 'mixup' ? '' : `<div class="ask ${t.id === 'flag' && q.form !== 'pick' ? 'withflag' : ''}">${this.question()}</div>`}</div>
-      <div class="zoom"><button data-do="zoom" data-v="in" aria-label="${tr('Zoom in', 'Vergrößern')}">${icon('plus')}</button><button data-do="zoom" data-v="out" aria-label="${tr('Zoom out', 'Verkleinern')}">${icon('minus')}</button><button data-do="zoom" data-v="fit" aria-label="${tr('Back to the whole section', 'Zurück zum Ausschnitt')}">${icon('frame')}</button></div>
+      ${zoomButtons()}
       <div class="foot" aria-live="polite">${this.foot()}</div></div>`;
     const input = this.root.querySelector('.answer input');
     if (input && kept) { input.value = kept; input.focus({ preventScroll: true }); }

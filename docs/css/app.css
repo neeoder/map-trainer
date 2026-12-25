@@ -131,6 +131,9 @@ kbd { position: absolute; right: 8px; bottom: 6px; font: inherit; font-size: 12p
 .versus .a b { color: var(--accent); } .versus .b b { color: var(--warn); }
 .versus b { font-size: 19px; line-height: 1.2; }
 
+.ask .field { font-size: 19px; background: var(--panel); margin-top: 4px; }
+.rest { max-height: 26vh; overflow-y: auto; }
+
 .zoom { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: grid; gap: 6px; }
 .zoom button { width: 44px; padding: 0; display: grid; place-items: center; background: rgb(23 26 33 / .88); }
 

@@ -4,6 +4,7 @@ import { MapView } from './map.js';
 import { Sitting, Test, Practice, level, isDue, passes, RECHECK_AFTER } from './learn.js';
 import { known } from './hints.js';
 import { Quiz, showMap, partsOf, anchorOf, icon, esc, langSwitch, typing } from './quiz.js';
+import { Fill, sectionOf } from './fill.js';
 import { store, save, reset, broken } from './store.js';
 import { movePage, moveAction, importFrom } from './move.js';
 
@@ -76,7 +77,7 @@ const regions = (t) => { // everything, whole continents, single groups
   if (t.groups.length > 1) for (const g of t.groups) all.push([g.id, `· ${name(g)}`, g.items]);
   return all;
 };
-const regionSelect = (t, id) => `<select id="${id}" aria-label="${tr('Region', 'Region')}">${regions(t).map(([v, n, l]) => `<option value="${v}">${esc(n)} (${l.length})</option>`).join('')}</select>`;
+const regionSelect = (t, id, fits = () => true) => `<select id="${id}" aria-label="${tr('Region', 'Region')}">${regions(t).filter((r) => fits(r[0])).map(([v, n, l]) => `<option value="${v}">${esc(n)} (${l.length})</option>`).join('')}</select>`;
 
 function topicPage(id) {
   const t = topic(id);
@@ -89,6 +90,7 @@ function topicPage(id) {
     <section>${minutes()}<button class="main start" data-do="learn" data-v="${t.id}">${tr('Learn only this topic', 'Nur dieses Thema lernen')}</button>
       <button class="switch" role="switch" aria-checked="${isOn(t)}" data-do="toggle" data-v="${t.id}">${tr('Part of Learn on the first page', 'Beim Lernen auf der Startseite dabei')}</button></section>
     <section><h2>${tr('Free practice, does not change your progress', 'Freies Üben, ändert deinen Fortschritt nicht')}</h2><div class="pick">${regionSelect(t, 'p-region')}${forms.length ? `<select id="p-form" aria-label="${tr('Kind of question', 'Art der Frage')}">${forms.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select>` : ''}<button data-do="practice" data-v="${t.id}">${tr('Practise', 'Üben')}</button></div></section>
+    ${t.only || t.id === 'flag' ? '' : `<section><h2>${tr('Fill the map: type every name you can think of', 'Karte füllen: alle Namen eintippen, die dir einfallen')}</h2><div class="pick">${regionSelect(t, 'f-region', (r) => sectionOf(t, r))}<button data-do="fill" data-v="${t.id}">${tr('Fill the map', 'Karte füllen')}</button></div></section>`}
     <section><h2>${tr('Final test: every place once, without help', 'Abschlusstest: alles einmal, ohne Hilfe')}</h2><div class="pick">${regionSelect(t, 't-region')}<button data-do="test" data-v="${t.id}">${tr('Start the test', 'Test starten')}</button></div></section>
     ${t.rules ? `<section><h2>${tr('Easier to remember than every country by itself', 'Leichter zu merken als jedes Land einzeln')}</h2>${t.rules.map((r) => `<p>${esc(name(r))}</p>`).join('')}</section>` : ''}
     ${t.groups.length > 1 ? `<section><h2>${tr('Regions', 'Regionen')}</h2><div>${t.groups.map((g) => { const k = count(t, g.items); return `<div class="row"><span>${name(g)}</span><span class="num">${k.learned + k.solid} / ${g.items.length}</span>${bar(k)}</div>`; }).join('')}</div></section>` : ''}
@@ -204,22 +206,28 @@ function card(t, item, raw) {
 
 function start(mode, t) {
   const region = (id) => { const v = document.getElementById(id).value; return regions(t).find((r) => r[0] === v)[2]; };
-  let engine;
+  let engine, section;
   if (mode === 'learn') {
     const list = t ? [t] : topics.filter(isOn);
     engine = new Sitting({ topics: list, facts: store.facts, pairs: store.pairs, times: store.times, minutes: store.minutes, twins });
     store.sittings++;
     navigator.storage?.persist?.().catch(() => {});
-  } else if (mode === 'test') engine = new Test({ topic: t, items: region('t-region'), facts: store.facts });
+  } else if (mode === 'fill') { engine = { items: region('f-region') }; section = sectionOf(t, document.getElementById('f-region').value); }
+  else if (mode === 'test') engine = new Test({ topic: t, items: region('t-region'), facts: store.facts });
   else engine = new Practice({ topic: t, items: region('p-region'), form: document.getElementById('p-form')?.value });
-  pending = { mode, engine, t };
+  pending = { mode, engine, t, section };
   go('#go');
 }
 
 function play() {
   if (!pending) return go('#');
-  const { mode, engine, t } = pending; pending = null;
+  const { mode, engine, t, section } = pending; pending = null;
   root.innerHTML = '';
+  if (mode === 'fill') {
+    const practise = (items) => { quiz = null; pending = { mode: 'practice', engine: new Practice({ topic: t, items, form: 'mix' }), t }; play(); };
+    quiz = new Fill({ root, map, topic: t, items: engine.items, section, onPractise: practise, onEnd: () => { quiz = null; if (location.hash === '#go') location.replace(`#topic/${t.id}`); } });
+    return quiz.next().catch(fail);
+  }
   quiz = new Quiz({ root, map, engine, mode, onEnd: () => { quiz = null; result = { mode, engine, t }; if (location.hash === '#go') location.replace('#done'); } });
   quiz.next().catch(fail);
   if (mode === 'learn' && engine.s.n === 0 && !engine.q) quiz = null;
@@ -243,7 +251,7 @@ root.addEventListener('click', (e) => {
   if (what === 'go') return go(v);
   if (what === 'minutes') { store.minutes = +v; save(); return route(); }
   if (what === 'learn') return start('learn', v && topic(v));
-  if (what === 'practice' || what === 'test') return start(what, topic(v));
+  if (what === 'practice' || what === 'test' || what === 'fill') return start(what, topic(v));
   if (what === 'toggle') { store.on[v] = !isOn(topic(v)); save(); return route(); }
   if (what === 'reload') return location.reload();
   if (what === 'reset') { const s = document.getElementById('sure'); if (s.hidden) s.hidden = false; else { reset(); go('#'); } return; }

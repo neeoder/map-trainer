@@ -26,4 +26,4 @@ function distance(a, b) { // letters to change, add, drop or swap
 /** Wrong letters between the typed forms and the closest version of a name. */
 export const far = (mine, o) => Math.min(...allForms(o).flatMap((f) => mine.map((m) => distance(m, f))));
 /** How many wrong letters are still a typo. */
-export const allowed = (mine) => { const n = mine[0].length; return n <= 4 ? 0 : n <= 7 ? 1 : 2; };
+export const allowed = (mine) => { const n = mine[0].length; return n <= 4 ? 0 : n <= 6 ? 1 : 2; };
