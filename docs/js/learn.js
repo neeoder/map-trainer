@@ -22,7 +22,8 @@ export const pairKey = (topic, a, b) => `${topic}:${[a, b].sort().join('|')}`;
 const split = (key) => { const i = key.indexOf(':'); return [key.slice(0, i), key.slice(i + 1)]; };
 
 const median = (l) => { const s = [...l].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
-export const slowLimit = (times, form) => Math.max(7000, 2.5 * median(times[form] ?? []));
+/** Longer than this is "slow". Choosing several names takes its time, so that never counts as slow. */
+export const slowLimit = (times, form) => (form === 'multi' ? Infinity : Math.max(7000, 2.5 * median(times[form] ?? [])));
 
 /** One sitting of Learn. `topics`: where new facts come from, in this order. `all`: topics that may be re-checked. */
 export class Sitting {
@@ -103,6 +104,7 @@ export class Sitting {
     let form = phase === 'recheck' ? (f.r % 2 ? 'name' : 'tap') : phase === 'open' && o.ok >= 2 ? 'name' : 'tap';
     if (place && this.facts[place]?.s !== 2) form = 'name'; // nobody can tap a country whose place they don't know yet
     if (more.form) form = more.form;
+    if (topic.only) form = topic.only;
     this.q = { key, topic, item, phase, form, place, old: !!more.old, other: more.other, right: o?.ok ?? (phase === 'recheck' ? NEED : 0), misses: o?.miss ?? 0 };
     return this.q;
   }
@@ -199,7 +201,7 @@ export class Test {
   next() {
     if (this.i >= this.list.length) return (this.q = null);
     const item = this.list[this.i];
-    return (this.q = { key: `${this.topic.id}:${item}`, topic: this.topic, item, phase: 'test', form: 'tap', place: null });
+    return (this.q = { key: `${this.topic.id}:${item}`, topic: this.topic, item, phase: 'test', form: this.topic.only ?? 'tap', place: null });
   }
   answer({ right, given = null }) {
     this.results.push({ item: this.q.item, right, given }); this.i++;
@@ -220,7 +222,7 @@ export class Practice {
   addTime() {}
   next() {
     const item = [...this.wait].filter(([i]) => this.items.length < 2 || i !== this.last).sort((a, b) => a[1] - b[1])[0][0];
-    const form = this.form === 'mix' ? ['tap', 'name'][this.n % 2] : this.form;
+    const form = this.topic.only ?? (this.form === 'mix' ? ['tap', 'name'][this.n % 2] : this.form);
     return (this.q = { key: `${this.topic.id}:${item}`, topic: this.topic, item, phase: 'practice', form, place: null });
   }
   answer({ right }) {

@@ -275,6 +275,7 @@ export class MapView {
     }
     for (const m of this.marks) { const [x, y] = this.toScreen(m.x, m.y); g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fillStyle = m.color; g.fill(); g.strokeStyle = c.border; g.lineWidth = 2; g.stroke(); }
     if (this.pulse) this.glow();
+    this.placed = [];
     for (const l of this.labels) this.label(l);
   }
 
@@ -306,12 +307,15 @@ export class MapView {
     }
   }
 
-  label({ x, y, text, color, big }) {
+  /** `soft`: left out if it would cover another label. */
+  label({ x, y, text, color, big, soft }) {
     const { g, colors: c } = this, [sx, sy] = this.toScreen(x, y), f = this.free();
     g.font = `600 ${big ? 16 : 14}px Geist, system-ui, sans-serif`;
     const w = g.measureText(text).width + 18, h = big ? 30 : 26;
     const lx = Math.max(f.x + 6, Math.min(f.x + f.w - w - 6, sx - w / 2));
     let ly = sy - h - 13; if (ly < f.y + 4) ly = sy + 13;
+    if (soft && this.placed.some((b) => lx < b[0] + b[2] && b[0] < lx + w && ly < b[1] + b[3] && b[1] < ly + h)) return;
+    this.placed.push([lx, ly, w, h]);
     g.beginPath(); g.roundRect(lx, ly, w, h, 8); g.fillStyle = c.tag; g.fill(); g.strokeStyle = color; g.lineWidth = 1.5; g.stroke();
     g.fillStyle = color; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(text, lx + 9, ly + h / 2 + 0.5);
   }

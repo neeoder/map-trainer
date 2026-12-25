@@ -1,5 +1,5 @@
 // The question screen: Learn, free practice and the final test all run through it.
-import { tr, name, loadView, loadLayer, loadFlags, places, topics, answerOf, thing, tappedName, flag, match } from './data.js';
+import { ui, tr, name, loadView, loadLayer, loadFlags, places, answerOf, pairText, thing, tappedName, flag, match } from './data.js';
 import { difference } from './hints.js';
 import { store, save } from './store.js';
 import { prepare, middle } from './map.js';
@@ -72,18 +72,20 @@ export class Quiz {
     const q = this.engine.next();
     if (!q) return this.finish();
     const { map } = this, group = q.topic.group.get(q.item);
-    Object.assign(this, { q, phase: 'load', typed: '', given: null, result: null, said: null, options: null, typo: false, country: null });
+    Object.assign(this, { q, phase: 'load', typed: '', given: null, result: null, said: null, options: null, on: null, typo: false, country: null });
     if (q.topic.id === 'flag') await loadFlags();
     const v = await showMap(map, q.topic, group);
     if (this.closed) return;
     this.view = v;
     map.pulse = null; map.clearMarks();
+    if (q.topic.only && q.topic.id !== 'nb') map.asked = new Set([q.item]); // the other tiny countries need no ring then
     if (q.form === 'pick' || q.form === 'choose') this.options = this.choices(q);
+    if (q.form === 'multi') { this.options = q.topic.choices(q.item); this.on = new Set(); }
     if (q.form !== 'tap' && q.topic.id !== 'flag') this.colour(q.item, map.colors.accent, true);
     this.phase = 'ask';
     this.render();
-    const box = this.root.querySelector('.ask').getBoundingClientRect();
-    map.setInset({ top: box.bottom + 4, bottom: q.form === 'tap' ? 70 : 132, left: 0, right: 0 });
+    const box = this.root.querySelector('.ask').getBoundingClientRect(), foot = this.root.querySelector('.foot').getBoundingClientRect();
+    map.setInset({ top: box.bottom + 4, bottom: q.form === 'multi' ? map.h - foot.top + 6 : q.form === 'tap' ? 70 : 132, left: 0, right: 0 });
     map.fit(this.frame(v, group, q));
     this.root.querySelector('input')?.focus({ preventScroll: true });
     this.t0 = performance.now(); this.away = 0; map.moved = 0; this.firstKey = 0;
@@ -91,6 +93,7 @@ export class Quiz {
 
   /** The group's part of the map; for later questions wider, as long as the places stay large enough to tell apart. */
   frame(v, group, q) {
+    if (q.topic.id === 'nb') return this.around(q.item, q.topic.set(q.item));
     const tight = group.frame ?? v.frames[group.id], all = v.frames.all;
     if (!tight || q.phase === 'test') return all;
     if (group.frame) return tight;
@@ -98,6 +101,14 @@ export class Quiz {
     let t = q.phase === 'recheck' ? 1 : q.phase === 'open' && q.right ? 0.4 : 0;
     for (; t > 0; t -= 0.15) { const f = tight.map((x, i) => x + (all[i] - x) * t); if (map.target(f).k * mid >= 17) return f; }
     return tight;
+  }
+
+  /** A country and the middles of its neighbours. */
+  around(item, others) {
+    const { map } = this, b = map.shapes.filter((s) => s.id === item).reduce((a, s) => [Math.min(a[0], s.box[0]), Math.min(a[1], s.box[1]), Math.max(a[2], s.box[2]), Math.max(a[3], s.box[3])], [1e9, 1e9, -1e9, -1e9]);
+    for (const [x, y] of others.map((i) => map.anchor(i)).filter(Boolean)) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
+    const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, w = Math.max(b[2] - b[0], 1300) * 0.56, h = Math.max(b[3] - b[1], 1000) * 0.56;
+    return [x - w, y - h, x + w, y + h];
   }
 
   choices(q) {
@@ -144,12 +155,13 @@ export class Quiz {
     if (right) {
       if (navigator.vibrate && touch()) navigator.vibrate(12);
       const note = this.result.known && q.topic.id === 'cap' && thing(q.topic, q.item).note;
-      this.timer = setTimeout(() => this.next(), note ? 3200 : this.typo ? 2200 : q.form !== 'tap' ? DIRECT + 350 : DIRECT);
+      this.timer = setTimeout(() => this.next(), note ? 3200 : this.typo ? 2200 : q.topic.only === 'name' && typing() ? 1800 : q.form !== 'tap' ? DIRECT + 350 : DIRECT);
     } else if (q.form !== 'pick' || map.view) {
       // make sure that the right place is in sight and not behind the panel
       const a = anchorOf(map, q.topic, q.item), panel = this.root.querySelector('.foot').getBoundingClientRect();
       map.setInset({ ...map.inset, bottom: map.h - panel.top + 8 });
       if (a) { const [x, y] = map.toScreen(...a), f = map.free(); if (x < 24 || x > map.w - 24 || y < f.y + 20 || y > f.y + f.h - 20) map.fly({ ...map.cam, x: a[0], y: a[1] }, 300); }
+      if (q.topic.id === 'nb') map.fit(map.lastFrame, 300);
     }
   }
 
@@ -163,16 +175,29 @@ export class Quiz {
       const text = o ? name(answerOf(q.topic, given)) + (q.topic.capital ? ` · ${name(o)}` : '') : tappedName(given);
       if (p && text) map.labels.push({ x: p[0], y: p[1], text, color: c.wrong });
     }
-    this.colour(q.item, c.right, true);
+    const more = q.topic.only; // something about the place was asked, the place itself was marked all along
+    this.colour(q.item, more ? c.accent : c.right, true);
     const a = anchorOf(map, q.topic, q.item);
     if (a) {
       const dot = q.topic.capital && map.view.dots?.[q.item], o = thing(q.topic, q.item);
       const p = dot || a;
       if (dot) map.marks.push({ x: dot[0], y: dot[1], color: c.text });
-      map.labels.push({ x: p[0], y: p[1], text: q.topic.capital ? `${name(answerOf(q.topic, q.item))} · ${name(o)}` : name(o), color: c.right, big: true });
+      map.labels.push({ x: p[0], y: p[1], text: q.topic.capital ? `${name(answerOf(q.topic, q.item))} · ${name(o)}` : name(o), color: more ? c.accent : c.right, big: true });
     }
-    map.pulse = right ? null : partsOf(map, q.topic, q.item);
+    if (q.topic.id === 'nb') this.borders();
+    map.pulse = right || more ? null : partsOf(map, q.topic, q.item);
     map.draw();
+  }
+
+  /** The neighbours in the colour of the answer, with their names as far as there is room. */
+  borders() {
+    const { q, map, on } = this, c = map.colors, set = q.topic.set(q.item);
+    const all = [...set.filter((i) => !on.has(i)).map((i) => [i, c.warn]), ...[...on].filter((i) => !set.includes(i)).map((i) => [i, c.wrong]), ...set.filter((i) => on.has(i)).map((i) => [i, c.right])];
+    for (const [i, color] of all) {
+      map.paint.set(i, { fill: color });
+      const p = map.anchor(i);
+      if (p && this.phase !== 'right') map.labels.push({ x: p[0], y: p[1], text: name(q.topic.option(i)), color, soft: true });
+    }
   }
 
   /** After a miss: on to the next question, or first to the mix-up training. */
@@ -200,6 +225,7 @@ export class Quiz {
   }
 
   submit() {
+    if (this.q.form === 'multi') { const set = this.q.topic.set(this.q.item); return this.answer(set.length === this.on.size && set.every((i) => this.on.has(i))); }
     const value = this.root.querySelector('input')?.value ?? '';
     const r = match(value, this.q.topic, this.q.item);
     this.said = r.empty || r.right || r.given ? null : value.trim();
@@ -212,6 +238,13 @@ export class Quiz {
     if (what === 'zoom') return value === 'fit' ? this.map.fit(this.map.lastFrame) : this.map.zoom(value === 'in' ? 1.6 : 1 / 1.6);
     if (what === 'show') return this.phase === 'ask' && this.answer(false);
     if (what === 'check') return this.phase === 'ask' && this.submit();
+    if (what === 'flip') { // no complete redraw, so that the button keeps the focus
+      if (this.phase !== 'ask') return;
+      if (!this.on.delete(value)) this.on.add(value);
+      this.root.querySelector(`[data-do=flip][data-v="${value}"]`)?.setAttribute('aria-pressed', this.on.has(value));
+      const b = this.root.querySelector('[data-do=check]'); b.textContent = this.checkText(); b.disabled = !this.on.size && !this.q.topic.none;
+      return;
+    }
     if (what === 'reveal') { if (this.phase === 'ask') { this.firstKey = performance.now(); this.phase = 'revealed'; this.render(); } return; }
     if (what === 'knew') return this.phase === 'revealed' && this.answer(value === '1');
     if (what === 'pick') return this.phase === 'ask' && this.answer(value === this.q.item, value === this.q.item ? null : value);
@@ -225,6 +258,12 @@ export class Quiz {
     if (field && e.target.classList.contains('hook')) return;
     if (field && this.phase === 'ask') { if (!this.firstKey && e.key.length === 1) this.firstKey = performance.now(); if (enter) { e.preventDefault(); this.submit(); } return; }
     if (!enter && !space && !/^[1-4]$/.test(e.key)) return;
+    if (this.phase === 'ask' && this.q.form === 'multi') { // space switches the marked name, Enter checks
+      if (space) return;
+      e.preventDefault();
+      const b = this.root.querySelectorAll('.chips button')[e.key - 1];
+      return enter ? (this.on.size || this.q.topic.none) && this.submit() : b && this.act('flip', b.dataset.v);
+    }
     if (e.target.tagName === 'BUTTON' && (enter || space) && !e.target.closest('.foot')) return;
     e.preventDefault();
     if (/^[1-4]$/.test(e.key)) { if (this.options && this.phase === 'ask' && this.options[e.key - 1]) this.act('pick', this.options[e.key - 1]); else if (this.phase === 'revealed' && e.key < 3) this.act('knew', e.key === '1' ? '0' : '1'); return; }
@@ -277,18 +316,25 @@ export class Quiz {
       if (q.form === 'tap') return `${head}<div class="big">${esc(name(answerOf(t, q.item)))}${tick}</div>${line(phase === 'ask' ? (t.kind === 'country' ? tr('Tap its country.', 'Tippe das Land dazu an.') : tr('Tap its state.', `Tippe ${t.location === 'st-DE' ? 'das Bundesland' : 'den Bundesstaat'} dazu an.`)) : esc(name(o)))}`;
       return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr('What is its capital?', 'Wie heißt die Hauptstadt?') : esc(name(answerOf(t, q.item))))}`;
     }
+    if (t.only) return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr(...t.ask) : phase === 'right' ? esc(name(answerOf(t, q.item))) : '')}`;
     if (q.form === 'tap' || phase !== 'ask') return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr('Tap it on the map.', 'Tippe auf die Stelle in der Karte.') : owner(t, q.item))}`;
     return `${head}<div class="big">${tr('What is this called?', 'Wie heißt das?')}</div>`;
   }
 
+  checkText() { const { none } = this.q.topic; return !this.on?.size && none ? tr(...none) : tr('Check', 'Prüfen'); }
+
   foot() {
     const { q, phase, result, given } = this, t = q.topic, o = thing(t, q.item);
-    const pair = t.capital ? `${name(o)}: ${name(answerOf(t, q.item))}` : name(o);
+    const pair = pairText(t, q.item);
     if (phase === 'ask') {
       if (q.form === 'tap') return `<p class="tell" hidden></p>${this.mode === 'test' ? `<button class="ghost" data-do="show">${tr("Don't know", 'Weiß ich nicht')}</button>` : `<button class="ghost" data-do="show">${tr('Show me', 'Zeig es mir')}</button>`}`;
+      if (q.form === 'multi') {
+        const list = t.sorted ? [...this.options].sort((a, b) => name(t.option(a)).localeCompare(name(t.option(b)), ui.lang)) : this.options;
+        return `<div class="panel"><div class="chips">${list.map((i) => `<button data-do="flip" data-v="${i}" aria-pressed="${this.on.has(i)}">${esc(name(t.option(i)))}</button>`).join('')}</div><div class="two"><button data-do="show">${tr("Don't know", 'Weiß ich nicht')}</button><button class="main" data-do="check" ${this.on.size || t.none ? '' : 'disabled'}>${this.checkText()}</button></div></div>`;
+      }
       if (this.options) return `<div class="options ${q.form}">${this.options.map((i, n) => `<button data-do="pick" data-v="${i}">${q.form === 'pick' ? flag(i, 'large') : esc(name(answerOf(t, i)))}<kbd>${n + 1}</kbd></button>`).join('')}</div>`;
-      if (typing()) return `<div class="answer"><input type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="${tr('Your answer', 'Deine Antwort')}" placeholder="${tr('Type the name', 'Namen eintippen')}"><button class="main" data-do="check">${tr('Check', 'Prüfen')}</button><button class="ghost" data-do="show">${tr("Don't know", 'Weiß ich nicht')}</button></div>`;
-      return `<button class="main wide" data-do="reveal">${tr('Show the name', 'Namen zeigen')}</button><p class="dim">${tr('Think of it first.', 'Überleg erst selbst.')}</p>`;
+      if (typing()) return `<div class="answer"><input type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="${tr('Your answer', 'Deine Antwort')}" placeholder="${t.field ? tr(...t.field) : tr('Type the name', 'Namen eintippen')}"><button class="main" data-do="check">${tr('Check', 'Prüfen')}</button><button class="ghost" data-do="show">${tr("Don't know", 'Weiß ich nicht')}</button></div>`;
+      return `<button class="main wide" data-do="reveal">${t.only ? tr('Show the answer', 'Antwort zeigen') : tr('Show the name', 'Namen zeigen')}</button><p class="dim">${tr('Think of it first.', 'Überleg erst selbst.')}</p>`;
     }
     if (phase === 'revealed') return `<div class="panel"><p class="sol">${esc(pair)}</p><div class="two"><button data-do="knew" data-v="0">${tr("Didn't know", 'Nicht gewusst')}</button><button class="main" data-do="knew" data-v="1">${tr('Knew it', 'Gewusst')}</button></div></div>`;
     if (phase === 'right') return result?.slow ? `<p class="pill">${tr('Right, but slow. It comes again.', 'Richtig, aber langsam. Kommt noch mal.')}</p>` : this.typo ? `<p class="pill">${tr('Right. Spelling:', 'Richtig. Schreibweise:')} <b>${esc(name(answerOf(t, q.item)))}</b></p>` : t.id === 'cap' && result?.known && o.note ? `<p class="pill">${esc(tr(...o.note))}</p>` : '';
@@ -302,13 +348,14 @@ export class Quiz {
     const title = other ? (t.capital && q.form !== 'tap' ? tr(`${name(answerOf(t, given))} belongs to ${name(other)}.`, `${name(answerOf(t, given))} gehört zu: ${name(other)}.`) : q.form === 'tap' ? tr(`You tapped: ${name(other)}`, `Angetippt: ${name(other)}`) : tr(`Not this one: ${name(other)}`, `Nicht das hier: ${name(other)}`))
       : given ? tr(`You tapped: ${tappedName(given)}`, `Angetippt: ${tappedName(given)}`) : wrote ? tr(`Not "${wrote}".`, `Nicht „${wrote}“.`) : '';
     const text = other ? difference(t, q.item, given, (i) => anchorOf(this.map, t, i)) : '';
-    const hook = store.notes[q.key];
-    return `<div class="panel miss">${title ? `<p class="no">${icon('x')}<span>${esc(title)}</span></p>` : ''}
+    const hook = store.notes[q.key], set = this.on ? t.set(q.item) : [], names = (l) => esc(l.map((i) => name(t.option(i))).join(', '));
+    const extra = [...(this.on ?? [])].filter((i) => !set.includes(i)), missing = this.on?.size ? set.filter((i) => !this.on.has(i)) : [];
+    return `<div class="panel miss">${title ? `<p class="no">${icon('x')}<span>${esc(title)}</span></p>` : ''}${extra.length ? `<p class="no">${icon('x')}<span>${tr('Wrong', 'Falsch')}: ${names(extra)}</span></p>` : ''}${missing.length ? `<p class="warnline">${tr('Missing', 'Fehlt')}: ${names(missing)}</p>` : ''}
       <p class="sol">${t.id === 'flag' && other ? `${flag(q.item)} ` : ''}${esc(pair)}${t.id === 'flag' && other ? `<span class="vs">${flag(given)} ${esc(name(other))}</span>` : ''}</p>
-      ${text ? `<p>${esc(text)}</p>` : ''}${t.id === 'cap' && o.note ? `<p>${esc(tr(...o.note))}</p>` : ''}${hook && !result.parked ? `<p class="mine">${esc(hook)}</p>` : ''}
+      ${text ? `<p>${esc(text)}</p>` : ''}${t.id === 'cap' && o.note ? `<p>${esc(tr(...o.note))}</p>` : ''}${t.hint?.(q.item) ? `<p>${esc(name(t.hint(q.item)))}</p>` : ''}${hook && !result.parked ? `<p class="mine">${esc(hook)}</p>` : ''}
       ${result.parked ? `<p class="warnline">${tr('Five misses: this one rests until next time.', 'Fünf Fehler: Das ruht jetzt bis zum nächsten Mal.')}</p><input class="hook" data-key="${q.key}" value="${esc(hook ?? '')}" maxlength="140" placeholder="${tr('Your own memory hook, if you like', 'Eigene Eselsbrücke, wenn du magst')}">` : ''}
-      <div class="two">${(given || wrote) && this.mode === 'learn' && q.phase !== 'drill' ? `<button data-do="slip">${tr('That was a slip', 'Vertippt')}</button>` : ''}<button class="main" data-do="go">${tr('Next', 'Weiter')}</button></div>
-      ${q.form === 'pick' ? '' : `<p class="dim small">${tr('Or tap the glowing place.', 'Oder tippe auf die leuchtende Stelle.')}</p>`}</div>`;
+      <div class="two">${(given || wrote || this.on?.size) && this.mode === 'learn' && q.phase !== 'drill' ? `<button data-do="slip">${tr('That was a slip', 'Vertippt')}</button>` : ''}<button class="main" data-do="go">${tr('Next', 'Weiter')}</button></div>
+      ${q.form === 'pick' || t.only ? '' : `<p class="dim small">${tr('Or tap the glowing place.', 'Oder tippe auf die leuchtende Stelle.')}</p>`}</div>`;
   }
 }
 
@@ -316,4 +363,3 @@ export class Quiz {
 const owner = (t, item) => { const o = t.kind === 'terr' && places.countries[places.territories[item].of]; return o ? tr(`Belongs to: ${o.en}`, `Gehört zu: ${o.de}`) : t.kind === 'terr' ? tr('Status disputed', 'Status umstritten') : ''; };
 const shuffle = (l) => l.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 export const langSwitch = () => `<div class="lang" role="group" aria-label="${tr('Language of all names', 'Sprache aller Namen')}">${['en', 'de'].map((l) => `<button data-do="lang" data-v="${l}" aria-pressed="${tr('en', 'de') === l}">${l.toUpperCase()}</button>`).join('')}</div>`;
-export { topics };

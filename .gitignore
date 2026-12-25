@@ -5,3 +5,4 @@ CLAUDE-CHANGES.md
 tools/sources/
 tools/node_modules/
 *.tmp
+*.tmp.*
