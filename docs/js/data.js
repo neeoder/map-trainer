@@ -85,7 +85,7 @@ export function flag(id, cls = '') {
     urls.set(id, { url: URL.createObjectURL(new Blob([flagData[id]], { type: 'image/svg+xml' })), ratio: (w / h).toFixed(3) });
   }
   const { url, ratio } = urls.get(id);
-  return `<img class="flag ${cls}" style="--r:${ratio}" src="${url}" alt="" draggable="false">`;
+  return `<img class="flag ${cls}" style="--r:${ratio}" src="${url}" alt="" draggable="false" decoding="sync">`;
 }
 
 // ---- typed answers

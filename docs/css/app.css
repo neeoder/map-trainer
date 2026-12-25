@@ -99,12 +99,15 @@ select, .field, .answer input, .hook { width: 100%; min-height: 46px; border: 1p
 .how { color: var(--dim); }
 .tick { color: var(--on-accent); background: var(--right); border-radius: 50%; padding: 3px; flex: none; }
 .flagrow { display: flex; align-items: center; gap: 16px; }
+.panel .flagrow { gap: 14px; }
+.panel .flagrow .flag { --h: 80px; --w: 33vw; }
+.panel .flagrow p { overflow-wrap: anywhere; }
 .flag { height: 22px; width: auto; border-radius: 2px; vertical-align: -4px; box-shadow: 0 0 0 1px rgb(255 255 255 / .16); }
 /* large flags keep their real proportions: a wide one gets smaller on a narrow screen instead of squeezed */
 .flag.large, .options.pick .flag, .versus .flag { --h: 92px; --w: 58vw; width: min(var(--w), calc(var(--h) * var(--r))); height: auto; aspect-ratio: var(--r); border-radius: 4px; flex: none; }
 
 .foot { width: 100%; max-width: 620px; margin: 0 auto; padding: 0 10px calc(12px + env(safe-area-inset-bottom)); display: grid; justify-items: center; gap: 8px; }
-.panel { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: grid; gap: 9px; box-shadow: 0 10px 40px rgb(0 0 0 / .45); }
+.panel { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; box-shadow: 0 10px 40px rgb(0 0 0 / .45); }
 .quiz.is-wrong .panel, .quiz.is-mixup .panel { animation: up .16s ease-out; }
 @keyframes up { from { transform: translateY(14px); opacity: 0; } }
 .no { color: var(--wrong); font-weight: 550; display: flex; gap: 8px; align-items: center; }
@@ -143,7 +146,7 @@ kbd { position: absolute; right: 8px; bottom: 6px; font: inherit; font-size: 12p
 .ask .field { font-size: 19px; background: var(--panel); margin-top: 4px; }
 .rest { max-height: 26vh; overflow-y: auto; }
 
-.zoom { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: grid; gap: 6px; }
+.zoom { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: grid; gap: 6px; pointer-events: none; }
 .zoom button { width: 44px; padding: 0; display: grid; place-items: center; background: rgb(23 26 33 / .88); }
 
 /* ---- the whole map */
@@ -154,7 +157,8 @@ kbd { position: absolute; right: 8px; bottom: 6px; font: inherit; font-size: 12p
 .under .panel { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
 body:not(.moved) .zoom button[data-v=fit] { visibility: hidden; }
-@media (pointer: coarse) { kbd { display: none; } .zoom button[data-v=in], .zoom button[data-v=out] { display: none; } }
+@media (pointer: coarse) { kbd { display: none; } }
+@media (pointer: coarse), (max-width: 760px), (max-height: 520px) { .zoom button[data-v=in], .zoom button[data-v=out] { display: none; } } /* two fingers or the wheel do it; the buttons would cover places */
 @media (max-width: 760px) {
   .page { width: 100%; background: none; pointer-events: none !important; padding-top: 38vh; padding-top: 38dvh; }
   .sheet { pointer-events: auto; background: var(--panel); border-radius: 18px 18px 0 0; min-height: 62vh; min-height: 62dvh; }

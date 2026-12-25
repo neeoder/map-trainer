@@ -178,7 +178,7 @@ export async function finalTest(id, region = 'all', { skill = 0.8, lang = 'de' }
 export async function pages(lang, { topics = trainer.topics } = {}) {
   store.lang = ui.lang = lang; save();
   const { map } = trainer, open = async (h, ms = 50) => { location.hash = h; await wait(ms); where = `${lang} ${innerWidth} ${h}`; n++; };
-  let n = 0, taps = 0;
+  let n = 0, taps = 0, hidden = 0;
   for (const h of ['#', '#settings', '#move', ...topics.map((t) => `#topic/${t.id}`)]) { await open(h); look(); }
   for (const t of topics) {
     await open(`#map/${t.id}`, 130);
@@ -193,8 +193,13 @@ export async function pages(lang, { topics = trainer.topics } = {}) {
       const spot = (i) => (st.kind === 'set' ? map.anchor(st.things[i].set[0]) : anchorOf(map, st, i)), inside = ([x, y]) => x > f.x + 6 && x < f.x + f.w - 6 && y > f.y + 6 && y < f.y + f.h - 6;
       const seen = st.items.filter((i) => { const a = spot(i); return a && inside(map.toScreen(...a)) && map.hit(...map.toScreen(...a)); });
       for (const i of new Set(seen.length ? [seen[0], seen[seen.length >> 1], seen.at(-1)] : [])) {
-
-        const a = spot(i); tap(map.toScreen(...a)); await wait(20); taps++;
+        if ($('#card h2, #card .flagrow, #card .sol')) { // close the card of the place before: tap the sea
+          const g = map.free(), sea = [...Array(400)].map((_, k) => [g.x + 8 + ((k % 20) / 19) * (g.w - 16), g.y + 8 + (Math.floor(k / 20) / 19) * (g.h - 16)]).find((p) => !map.hit(...p) && document.elementFromPoint(...p) === $('#stage canvas'));
+          if (sea) { tap(sea); if ($('#card .sol')) bad('a tap on the sea does not close the card'); }
+          map.fit(b, 0);
+        }
+        const a = spot(i); if (!inside(map.toScreen(...a)) || document.elementFromPoint(...map.toScreen(...a)) !== $('#stage canvas')) { hidden++; continue; }
+        tap(map.toScreen(...a)); await wait(20); taps++;
         const [x, y] = map.toScreen(...a), g = map.free();
         if (!$('#card b, #card strong, #card h2, #card .name') && !$('#card').innerText.trim()) bad(`${i}: no card`);
         if (x < g.x || x > g.x + g.w || y < g.y || y > g.y + g.h) bad(`${i}: the place is behind the card`);
@@ -202,6 +207,6 @@ export async function pages(lang, { topics = trainer.topics } = {}) {
       }
     }
   }
-  return { pages: n, taps, problems: problems.length };
+  return { pages: n, taps, hidden, problems: problems.length };
 }
 export const wipe = () => { reset(); Object.assign(store, { on: {}, times: {} }); save(); };

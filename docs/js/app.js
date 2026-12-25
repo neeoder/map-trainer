@@ -163,10 +163,11 @@ async function mapPage(id, viewId) {
   await showMap(map, st, { view: v });
   if (!location.hash.startsWith('#map')) return;
   map.dots = null; map.quiet = st.kind === 'cont' || v === 'world';
+  const start = `${legend()}<p class="dim">${tr('Tap a place to see what it is.', 'Tippe auf einen Ort, um zu sehen, was es ist.')}</p>`;
   root.innerHTML = `<div class="tabs"><button class="round" data-do="go" data-v="#" aria-label="${tr('Back', 'Zurück')}">${icon('back')}</button>
       ${vs.length > 1 ? `<select data-change="view" aria-label="${tr('Section', 'Ausschnitt')}">${vs.map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${name(VIEWS.find((y) => y.id === x))}</option>`).join('')}</select>` : ''}
       <select data-change="colour" aria-label="${tr('Colours show', 'Farben zeigen')}">${topics.map((x) => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${name(x)}</option>`).join('')}</select><span class="space"></span>${langSwitch()}</div>
-    <div class="under foot"><div class="panel" id="card">${legend()}<p class="dim">${tr('Tap a place to see what it is.', 'Tippe auf einen Ort, um zu sehen, was es ist.')}</p></div></div>`;
+    <div class="under foot"><div class="panel" id="card">${start}</div></div>`;
   const room = () => { const p = root.querySelector('.under').getBoundingClientRect(), top = root.querySelector('.tabs').offsetHeight + 4; map.setInset(beside() ? { top, left: p.right, right: 0, bottom: 0 } : { top, bottom: p.height + 8, left: 0, right: 0 }); };
   room();
   map.fit(map.view.frames.all, 0);
@@ -174,7 +175,7 @@ async function mapPage(id, viewId) {
   const show = (tapped) => {
     chosen = tapped;
     paintKnown(st);
-    if (!tapped) return;
+    if (!tapped) { document.getElementById('card').innerHTML = start; return room(); } // a tap on the sea closes the card
     const { item, id: raw } = tapped, o = item && st.things[item];
     if (item) for (const p of partsOf(map, st, item)) map.paint.set(p, { ...(map.paint.get(p) ?? { fill: COLORS.land }), line: COLORS.accent });
     const a = item ? anchorOf(map, st, item) : map.anchor(raw), dot = map.view.dots?.[raw];
