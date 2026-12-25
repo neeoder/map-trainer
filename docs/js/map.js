@@ -4,6 +4,7 @@
 
 const TINY = 13; // countries smaller than this on screen get a ring that is easy to hit
 const TOUCH = 21; // how far from the middle of such a ring a tap still counts
+const SPARE = 0.25; // while the map moves, its picture is this much larger than the screen on every side
 
 const decode = (d) => {
   const pts = new Float32Array(d.length);
@@ -48,6 +49,8 @@ export class MapView {
     this.asked = null; // Set of ids that can be asked for: only they get rings
     this.colors = {};
     this.pointers = new Map();
+    this.halves = new Set(); // ids of countries that are drawn in two parts
+    this.going = 0; // when the map last moved, by hand or by itself
     this.moved = 0; // how long the map was moved, so that it doesn't count as thinking time
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     this.listen();
@@ -70,6 +73,7 @@ export class MapView {
     if (this.view?.id === view.id) return false;
     this.view = view;
     this.shapes = (view.ready ??= prepare(view.shapes));
+    this.halves = new Set(this.shapes.filter((s) => s.part !== s.id).flatMap((s) => [s.id, s.part]));
     this.lakes = (view.lakesReady ??= prepare((view.lakes ?? []).length ? [{ id: 'lake', r: view.lakes }] : []));
     this.sphere = view.sphere ? (view.sphereReady ??= new Path2D(outline(view.sphere))) : null;
     this.clearMarks();
@@ -114,8 +118,8 @@ export class MapView {
       // move so that zooming and panning end together
       const m = Math.abs(to.k - from.k) < 1e-9 ? e : (1 / from.k - 1 / k) / (1 / from.k - 1 / to.k);
       this.cam = { k, x: from.x + (to.x - from.x) * m, y: from.y + (to.y - from.y) * m };
-      this.render();
-      if (t < 1) this.anim = requestAnimationFrame(step); else { this.cam = { ...to }; this.draw(); }
+      this.going = now; this.render();
+      if (t < 1) this.anim = requestAnimationFrame(step); else { this.cam = { ...to }; this.going = 0; this.draw(); }
     };
     this.anim = requestAnimationFrame(step);
   }
@@ -180,7 +184,7 @@ export class MapView {
     c.addEventListener('wheel', (e) => { e.preventDefault(); cancelAnimationFrame(this.anim); this.touched(); this.zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0016)), ...at(e)); }, { passive: false });
   }
 
-  touched() { this.canvas.parentElement.parentElement.classList.add('moved'); const n = performance.now(); if (this.lastTouch && n - this.lastTouch < 400) this.moved += n - this.lastTouch; this.lastTouch = n; this.byHand = true; this.onMove(); }
+  touched() { this.canvas.parentElement.parentElement.classList.add('moved'); const n = performance.now(); if (this.lastTouch && n - this.lastTouch < 400) this.moved += n - this.lastTouch; this.lastTouch = this.going = n; this.byHand = true; this.onMove(); }
 
   // ---- what is where
 
@@ -239,24 +243,64 @@ export class MapView {
 
   draw() { if (!this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; this.render(); }); } }
 
-  render() {
-    if (!this.view || !this.w) return;
-    const { g, cam, colors: c, dpr } = this, f = this.free();
-    const ox = f.x + f.w / 2 - cam.x * cam.k, oy = f.y + f.h / 2 - cam.y * cam.k, px = 1 / cam.k;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  /** Puts land, colours and borders on the screen. All the borders take long to draw, so that picture is kept. The colours go
+      onto a copy, which is only shifted while the map is dragged or pulses, and stretched for a moment while it zooms. */
+  scene() {
+    const { g, cam, dpr } = this, { width: w, height: h } = this.canvas, f = this.free(), moving = performance.now() - this.going < 150;
+    const k = cam.k * dpr, x0 = (f.x + f.w / 2) * dpr - cam.x * k, y0 = (f.y + f.h / 2) * dpr - cam.y * k; // the corner of the map on the screen
+    // the colours of a layer and of the two halves of Russia lie below something else, so they belong to the first picture
+    const low = ([id]) => (this.layer && this.layer.type !== 'dots') || this.halves.has(id), paint = [...this.paint], below = paint.filter(low);
+    const key = (list) => list.map(([id, p]) => [id, p.fill, p.stroke, p.line]).join(), what = [this.view.id, w, h, key(below)].join(), top = key(paint);
+    let p = this.picture;
+    const place = () => { const r = k / p.k, x = x0 - p.x * r, y = y0 - p.y * r; return r === 1 ? [r, Math.round(x), Math.round(y)] : [r, x, y]; };
+    const good = ([r, x, y]) => x <= 0 && y <= 0 && x + p.canvas.width * r >= w && y + p.canvas.height * r >= h && (r === 1 || (moving && r > 0.7 && r < 1.4));
+    if (!p || p.what !== what || p.layer !== this.layer || p.colors !== this.colors || !good(place())) {
+      const mx = moving ? Math.round(w * SPARE) : 0, my = moving ? Math.round(h * SPARE) : 0;
+      const sized = (c = document.createElement('canvas')) => { if (c.width !== w + 2 * mx) c.width = w + 2 * mx; if (c.height !== h + 2 * my) c.height = h + 2 * my; return c; };
+      p = this.picture = { base: sized(p?.base), canvas: sized(p?.canvas), what, layer: this.layer, colors: this.colors, k, x: x0 + mx, y: y0 + my };
+      this.renderBase(p, new Map(below));
+    }
+    if (p.top !== top) { this.renderTop(p, new Map(paint.filter((e) => !low(e)))); p.top = top; }
+    const [r, x, y] = place();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(p.canvas, x, y, p.canvas.width * r, p.canvas.height * r);
+    clearTimeout(this.later);
+    if (r !== 1) this.later = setTimeout(() => { this.going = 0; this.draw(); }, 160); // sharp again as soon as the map rests
+  }
+
+  renderBase({ base, k, x, y }, paint) {
+    const { colors: c } = this, g = base.getContext('2d'), { width: w, height: h } = base, px = this.dpr / k;
+    g.setTransform(1, 0, 0, 1, 0, 0);
     const edge = this.view.clip, open = !this.sphere && edge[0] > -1000; // the map of the USA is a drawing of its own, nothing is cut off there
-    g.fillStyle = open ? c.sea : c.space; g.fillRect(0, 0, this.w, this.h);
-    g.setTransform(dpr * cam.k, 0, 0, dpr * cam.k, dpr * ox, dpr * oy);
+    g.fillStyle = open ? c.sea : c.space; g.fillRect(0, 0, w, h);
+    g.setTransform(k, 0, 0, k, x, y);
     g.fillStyle = c.sea; // around it lies nothing, so that cut-off land doesn't seem to end in open water
     if (this.sphere) g.fill(this.sphere); else if (!open) g.fillRect(edge[0], edge[1], edge[2] - edge[0], edge[3] - edge[1]);
-    const see = [-ox / cam.k, -oy / cam.k, (this.w - ox) / cam.k, (this.h - oy) / cam.k];
+    const see = [-x / k, -y / k, (w - x) / k, (h - y) / k];
     const visible = (s) => s.box[0] < see[2] && s.box[2] > see[0] && s.box[1] < see[3] && s.box[3] > see[1];
-    g.lineJoin = 'round';
     const under = this.layer?.under ? this.layer : null;
-    if (under) this.renderLayer(under, visible, px);
-    for (const s of this.shapes) {
-      if (!visible(s)) continue;
-      const p = this.paint.get(s.id) ?? this.paint.get(s.part);
+    if (under) this.renderLayer(g, under, visible, px, paint);
+    this.renderLand(g, this.shapes.filter(visible), px, paint);
+    if (this.layer && !under) this.renderLayer(g, this.layer, visible, px, paint);
+  }
+
+  renderTop({ base, canvas, k, x, y }, paint) {
+    const g = canvas.getContext('2d'), own = [];
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(base, 0, 0);
+    // what lies inside a coloured place and is drawn after it stays on top, like Lesotho in South Africa
+    const inside = ({ box: a }) => own.some(({ box: b }) => a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3]);
+    const shapes = paint.size ? this.shapes.filter((s) => { if (!paint.has(s.id) && !paint.has(s.part)) return inside(s); own.push(s); return true; }) : [];
+    if (!shapes.length) return;
+    g.setTransform(k, 0, 0, k, x, y);
+    this.renderLand(g, shapes, this.dpr / k, paint);
+  }
+
+  renderLand(g, shapes, px, paint) {
+    const c = this.colors;
+    g.lineJoin = 'bevel'; // round corners take longer, and on such thin lines nobody sees them
+    for (const s of shapes) {
+      const p = paint.get(s.id) ?? paint.get(s.part);
       g.fillStyle = p?.fill ?? (s.ctx ? c.context : c.land);
       g.fill(s.path, 'evenodd');
       // the two halves of Russia: a line in their own colour closes the seam, the border comes from the neighbours, which are drawn later
@@ -265,10 +309,16 @@ export class MapView {
     }
     g.fillStyle = c.sea;
     for (const s of this.lakes) g.fill(s.path, 'evenodd');
-    for (const s of this.shapes) { const p = this.paint.get(s.id); if (p?.line && visible(s)) { g.strokeStyle = p.line; g.lineWidth = 1.8 * px; g.stroke(s.path); } }
-    if (this.layer && !under) this.renderLayer(this.layer, visible, px);
+    g.lineJoin = 'round';
+    for (const s of shapes) { const p = paint.get(s.id); if (p?.line) { g.strokeStyle = p.line; g.lineWidth = 1.8 * px; g.stroke(s.path); } }
+  }
 
+  render() {
+    if (!this.view || !this.w) return;
+    const { g, cam, colors: c, dpr } = this;
+    this.scene();
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.lineJoin = 'round';
     for (const s of this.rings()) {
       const a = this.anchor(s.id); if (!a) continue;
       const [x, y] = this.toScreen(...a), p = this.paint.get(s.id);
@@ -307,12 +357,12 @@ export class MapView {
     if (!still) this.draw();
   }
 
-  renderLayer(L, visible, px) {
-    const { g, colors: c } = this;
+  renderLayer(g, L, visible, px, paint) {
+    const c = this.colors;
     if (L.type === 'dots') return;
     for (const s of L.shapes) {
       if (!visible(s)) continue;
-      const p = this.paint.get(s.id);
+      const p = paint.get(s.id);
       if (L.type === 'line') { g.strokeStyle = p?.fill ?? c.river; g.lineWidth = (p ? 4 : 1.7) * px; g.lineCap = 'round'; g.stroke(s.path); continue; }
       if (!p && L.under) continue;
       g.globalAlpha = L.under ? 0.85 : p ? 0.75 : 1; g.fillStyle = p?.fill ?? (L.tone === 'water' ? c.river : c.relief); g.fill(s.path, 'evenodd'); g.globalAlpha = 1;
