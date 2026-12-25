@@ -20,11 +20,11 @@ const toText = (b) => btoa(Array.from(b, (x) => String.fromCharCode(x)).join('')
 const toBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
 export async function encode(topics, facts, notes = {}) {
-  const out = [1], used = topics.filter((t) => t.items.some((i) => facts[`${t.id}:${i}`]?.s));
+  const out = [2], used = topics.filter((t) => t.items.some((i) => facts[`${t.id}:${i}`]?.s));
   out.push(used.length);
   for (const t of used) {
     const items = sorted(t), fs = items.map((i) => facts[`${t.id}:${i}`]), hours = Math.floor(Math.max(...fs.map((f) => f?.t ?? 0)) / 3600e3), h = hash(items);
-    out.push(t.id.length, ...[...t.id].map((c) => c.charCodeAt(0)), h >> 8, h & 255, hours >> 16, (hours >> 8) & 255, hours & 255);
+    out.push(t.id.length, ...[...t.id].map((c) => c.charCodeAt(0)), h >> 8, h & 255, hours >> 16, (hours >> 8) & 255, hours & 255, items.length >> 8, items.length & 255);
     for (let i = 0; i < fs.length; i += 2) out.push((pack(fs[i]) << 4) | pack(fs[i + 1]));
   }
   if (Object.keys(notes).length) out.push(...new TextEncoder().encode(JSON.stringify(notes)));
@@ -33,16 +33,16 @@ export async function encode(topics, facts, notes = {}) {
 
 export async function decode(topics, code) {
   const b = await stream(toBytes(code.trim()), new DecompressionStream('deflate-raw'));
-  if (b[0] !== 1) throw new Error('unknown version');
+  if (b[0] !== 2) throw new Error('unknown version');
   const facts = {};
   let p = 2, skipped = 0;
   for (let n = 0; n < b[1]; n++) {
     const id = String.fromCharCode(...b.slice(p + 1, p + 1 + b[p])); p += 1 + b[p];
-    const h = (b[p] << 8) | b[p + 1], t = ((b[p + 2] << 16) | (b[p + 3] << 8) | b[p + 4]) * 3600e3; p += 5;
+    const h = (b[p] << 8) | b[p + 1], t = ((b[p + 2] << 16) | (b[p + 3] << 8) | b[p + 4]) * 3600e3, size = Math.ceil(((b[p + 5] << 8) | b[p + 6]) / 2); p += 7;
     const topic = topics.find((x) => x.id === id), items = topic && sorted(topic);
-    if (!items || hash(items) !== h) { if (!items) throw new Error('unknown topic'); skipped++; p += Math.ceil(items.length / 2); continue; }
+    if (!items || hash(items) !== h) { skipped++; p += size; continue; } // a topic from another version
     items.forEach((item, i) => { const f = unpack(i % 2 ? b[p + (i >> 1)] & 15 : b[p + (i >> 1)] >> 4, t); if (f) facts[`${id}:${item}`] = f; });
-    p += Math.ceil(items.length / 2);
+    p += size;
   }
   const rest = new TextDecoder().decode(b.slice(p));
   return { facts, notes: rest ? JSON.parse(rest) : {}, skipped };
