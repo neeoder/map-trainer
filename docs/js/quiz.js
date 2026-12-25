@@ -127,10 +127,12 @@ export class Quiz {
     return [x - w, y - h, x + w, y + h];
   }
 
+  /** The right answer, up to two flags that look like it, and others from the same part of the world. */
   choices(q) {
     if (q.other) return shuffle([q.item, q.other]);
-    const near = q.topic.group.get(q.item).items.filter((i) => i !== q.item), rest = q.topic.items.filter((i) => i !== q.item && !near.includes(i));
-    return shuffle([q.item, ...shuffle(near).slice(0, 3), ...shuffle(rest)].slice(0, 4));
+    const near = q.topic.group.get(q.item).items, others = shuffle(q.topic.items.filter((i) => i !== q.item));
+    const alike = q.form === 'pick' ? others.filter((i) => known(q.topic, q.item, i)).slice(0, 2) : [];
+    return shuffle([...new Set([q.item, ...alike, ...others.filter((i) => near.includes(i)), ...others])].slice(0, 4));
   }
 
   colour(item, color, line) { for (const id of partsOf(this.map, this.q.topic, item)) this.map.paint.set(id, { fill: color, line: line ? color : null }); this.map.draw(); }
@@ -240,8 +242,18 @@ export class Quiz {
     this.render();
     map.setInset(covered(this.root, map));
     if (pts.length === 2) {
-      const span = Math.max(Math.abs(pts[0][0] - pts[1][0]), Math.abs(pts[0][1] - pts[1][1]), 500), x = (pts[0][0] + pts[1][0]) / 2, y = (pts[0][1] + pts[1][1]) / 2;
-      map.fly(map.target([x - span, y - span * 0.8, x + span, y + span * 0.8]), 380);
+      // both in full, but around each middle only as far as they are apart (Russia would need the whole map)
+      const reach = Math.max(Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]), 400), f = [1e9, 1e9, -1e9, -1e9], shapes = map.layer ? map.layer.shapes ?? [] : map.shapes;
+      both.forEach(([i], n) => {
+        const ids = partsOf(map, q.topic, i), [px, py] = pts[n];
+        for (const b of [[px, py, px, py], ...shapes.filter((s) => ids.includes(s.id) || ids.includes(s.part)).map((s) => s.box)]) {
+          f[0] = Math.min(f[0], Math.max(b[0], px - reach)); f[1] = Math.min(f[1], Math.max(b[1], py - reach));
+          f[2] = Math.max(f[2], Math.min(b[2], px + reach)); f[3] = Math.max(f[3], Math.min(b[3], py + reach));
+        }
+      });
+      if (f[2] - f[0] > map.view.w * 0.6) f.splice(0, 4, 0, 0, map.view.w, map.view.h); // the Pacific: both edges of the map
+      const x = (f[0] + f[2]) / 2, y = (f[1] + f[3]) / 2, w = Math.max((f[2] - f[0]) * 0.56, 450), h = Math.max((f[3] - f[1]) * 0.6, 360);
+      map.fly(map.target([x - w, y - h, x + w, y + h]), 380);
     }
   }
 
@@ -361,9 +373,10 @@ export class Quiz {
     if (phase === 'revealed') return `<div class="panel"><div class="solrow"><p class="sol">${esc(pair)}</p>${sayButton(this.spoken())}</div><div class="two"><button data-do="knew" data-v="0">${tr("Didn't know", 'Nicht gewusst')}</button><button class="main" data-do="knew" data-v="1">${tr('Knew it', 'Gewusst')}</button></div></div>`;
     if (phase === 'right') return result?.slow ? `<p class="pill">${tr('Right, but slow. It comes again.', 'Richtig, aber langsam. Kommt noch mal.')}</p>` : this.typo ? `<p class="pill">${tr('Right. Spelling:', 'Richtig. Schreibweise:')} <b>${esc(name(answerOf(t, q.item)))}</b></p>` : t.id === 'cap' && result?.known && o.note ? `<p class="pill">${esc(tr(...o.note))}</p>` : '';
     if (phase === 'mixup') {
-      const { a, b } = result.mixup, text = difference(t, a, b, (i) => anchorOf(this.map, t, i), true);
-      const side = (i, cls) => `<div class="${cls}">${t.id === 'flag' ? flag(i, 'large') : ''}<b>${esc(t.capital ? `${name(answerOf(t, i))}` : name(thing(t, i)))}</b>${t.capital ? `<span>${esc(name(thing(t, i)))}</span>` : ''}</div>`;
-      return `<div class="panel"><p class="kind">${tr('You mix these up', 'Die beiden verwechselst du')}</p><div class="versus">${side(a, 'a')}${side(b, 'b')}</div>${text ? `<p>${esc(text)}</p>` : ''}<button class="main wide" data-do="go">${tr('Train them now', 'Jetzt üben')}</button></div>`;
+      const { a, b } = result.mixup, called = (i) => name(t.capital ? answerOf(t, i) : thing(t, i)), text = difference(t, a, b, (i) => anchorOf(this.map, t, i), true);
+      const lines = text ? [text] : [a, b].filter((i) => hookOf(t, i)).map((i) => (hookOf(t, i).includes(called(i)) ? hookOf(t, i) : `${called(i)}: ${hookOf(t, i)}`));
+      const side = (i, cls) => `<div class="${cls}">${t.id === 'flag' ? flag(i, 'large') : ''}<b>${esc(called(i))}</b>${t.capital ? `<span>${esc(name(thing(t, i)))}</span>` : ''}</div>`;
+      return `<div class="panel"><p class="kind">${tr('You mix these up', 'Die beiden verwechselst du')}</p><div class="versus">${side(a, 'a')}${side(b, 'b')}</div>${lines.map((l) => `<p>${esc(l)}</p>`).join('')}<button class="main wide" data-do="go">${tr('Train them now', 'Jetzt üben')}</button></div>`;
     }
     // a miss
     const other = given && t.things[given], wrote = this.said;
@@ -373,7 +386,7 @@ export class Quiz {
     const hook = store.notes[q.key], hint = other && known(t, q.item, given) ? '' : hookOf(t, q.item), set = this.on ? t.set(q.item) : [], names = (l) => esc(l.map((i) => name(t.option(i))).join(', '));
     const extra = [...(this.on ?? [])].filter((i) => !set.includes(i)), missing = this.on?.size ? set.filter((i) => !this.on.has(i)) : [];
     return `<div class="panel miss">${title ? `<p class="no">${icon('x')}<span>${esc(title)}</span></p>` : ''}${extra.length ? `<p class="no">${icon('x')}<span>${tr('Wrong', 'Falsch')}: ${names(extra)}</span></p>` : ''}${missing.length ? `<p class="warnline">${tr('Missing', 'Fehlt')}: ${names(missing)}</p>` : ''}
-      <div class="solrow"><p class="sol">${t.id === 'flag' && other ? `${flag(q.item)} ` : ''}${esc(pair)}${t.id === 'flag' && other ? `<span class="vs">${flag(given)} ${esc(name(other))}</span>` : ''}</p>${sayButton(this.spoken())}</div>
+      <div class="solrow">${t.id === 'flag' && other ? `<div class="versus mini"><div class="a">${flag(q.item)}<b>${esc(pair)}</b></div><div class="b">${flag(given)}<b>${esc(name(other))}</b></div></div>` : `<p class="sol">${esc(pair)}</p>`}${sayButton(this.spoken())}</div>
       ${text ? `<p>${esc(text)}</p>` : ''}${t.id === 'cap' && o.note ? `<p>${esc(tr(...o.note))}</p>` : ''}${t.hint?.(q.item) ? `<p>${esc(name(t.hint(q.item)))}</p>` : ''}${hint ? `<p>${esc(hint)}</p>` : ''}${hook && !result.parked ? `<p class="mine">${esc(hook)}</p>` : ''}
       ${result.parked ? `<p class="warnline">${tr('Five misses: this one rests until next time.', 'Fünf Fehler: Das ruht jetzt bis zum nächsten Mal.')}</p><input class="hook" data-key="${q.key}" value="${esc(hook ?? '')}" maxlength="140" placeholder="${tr('Your own memory hook, if you like', 'Eigene Eselsbrücke, wenn du magst')}">` : ''}
       <div class="two">${(given || wrote || this.on?.size) && this.mode === 'learn' && q.phase !== 'drill' ? `<button data-do="slip">${tr('That was a slip', 'Vertippt')}</button>` : ''}<button class="main" data-do="go">${tr('Next', 'Weiter')}</button></div>

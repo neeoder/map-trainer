@@ -2,6 +2,7 @@
 // Usage: node build-hooks.mjs
 import fs from 'node:fs';
 import { COUNTRIES, STATES } from './content/hooks.mjs';
+import { EXTRA_HINTS } from './content/hooks-extra.mjs';
 
 const out = {}, places = JSON.parse(fs.readFileSync(new URL('../docs/data/places.json', import.meta.url)));
 let failed = 0;
@@ -25,6 +26,15 @@ for (const line of STATES.split('\n').map((l) => l.trim()).filter(Boolean)) {
   put(`st-${c}:${code}`, en, de);
   if (capEn) put(`sc-${c}:${code}`, capEn, capDe);
 }
+const extras = JSON.parse(fs.readFileSync(new URL('../docs/data/extras.json', import.meta.url)));
+let topic = null;
+for (const line of EXTRA_HINTS.split('\n').map((l) => l.trim()).filter(Boolean)) {
+  const head = /^\[(\w+)\]$/.exec(line);
+  if (head) { topic = extras.find((t) => t.id === head[1]); if (!topic) fail(`${line}: unknown topic`); continue; }
+  const [item, en, de, more] = line.split(' | ');
+  if (more || !topic?.things[item]) fail(`${topic?.id}: ${line}`); else put(`${topic.id}:${item}`, en, de);
+}
+for (const t of extras) for (const i of t.groups.flatMap((g) => g.items)) if (!out[`${t.id}:${i}`]) fail(`${t.id}:${i} has no hint`);
 for (const c of places.groups.flatMap((g) => g.items)) for (const t of Object.values(TOPIC)) if (!out[`${t}:${c}`]) fail(`${t}:${c} has no hint`);
 for (const [c, s] of Object.entries(places.states)) for (const i of s.items) if (!i.skip && !out[`st-${c}:${i.id}`]) fail(`st-${c}:${i.id} has no hint`);
 fs.writeFileSync(new URL('../docs/data/hooks.json', import.meta.url), JSON.stringify(out));

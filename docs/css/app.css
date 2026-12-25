@@ -43,7 +43,7 @@ h2 { font-size: 15px; font-weight: 600; color: var(--dim); }
 
 /* ---- pages: a panel beside the map, on phones below it */
 .page { position: absolute; inset: 0 auto 0 0; width: 420px; overflow-y: auto; background: var(--panel); overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.sheet { padding: 20px 22px calc(28px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
+.sheet { padding: 20px 22px calc(28px + env(safe-area-inset-bottom)); display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 26px; }
 .sheet > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sheet > header h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
 section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -99,7 +99,8 @@ select, .field, .answer input, .hook { width: 100%; min-height: 46px; border: 1p
 .tick { color: var(--on-accent); background: var(--right); border-radius: 50%; padding: 3px; flex: none; }
 .flagrow { display: flex; align-items: center; gap: 16px; }
 .flag { height: 22px; width: auto; border-radius: 2px; vertical-align: -4px; box-shadow: 0 0 0 1px rgb(255 255 255 / .16); }
-.flag.large { height: 92px; border-radius: 4px; max-width: 58vw; }
+/* large flags keep their real proportions: a wide one gets smaller on a narrow screen instead of squeezed */
+.flag.large, .options.pick .flag, .versus .flag { --h: 92px; --w: 58vw; width: min(var(--w), calc(var(--h) * var(--r))); height: auto; aspect-ratio: var(--r); border-radius: 4px; flex: none; }
 
 .foot { width: 100%; max-width: 620px; margin: 0 auto; padding: 0 10px calc(12px + env(safe-area-inset-bottom)); display: grid; justify-items: center; gap: 8px; }
 .panel { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: grid; gap: 9px; box-shadow: 0 10px 40px rgb(0 0 0 / .45); }
@@ -111,7 +112,6 @@ select, .field, .answer input, .hook { width: 100%; min-height: 46px; border: 1p
 .solrow { display: flex; align-items: center; gap: 10px; }
 .solrow .sol, .grow { flex: 1; min-width: 0; }
 .say { min-height: 40px; width: 40px; margin: -5px 0; color: var(--dim); }
-.vs { display: block; font-size: 16px; font-weight: 450; color: var(--wrong); margin-top: 5px; }
 .mine { border-left: 0; background: var(--raised); border-radius: 8px; padding: 8px 11px; }
 .warnline { color: var(--warn); }
 .two { display: flex; gap: 8px; }
@@ -126,13 +126,18 @@ button:disabled { opacity: .45; cursor: default; }
 .options { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .options button { min-height: 54px; position: relative; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); }
 .options button:hover { border-color: var(--accent); }
-.options.pick .flag { height: 74px; max-width: 100%; }
+.options.pick button { display: grid; place-items: center; min-height: 92px; }
+.options.pick .flag { --h: 74px; --w: 100%; }
 kbd { position: absolute; right: 8px; bottom: 6px; font: inherit; font-size: 12px; color: var(--dim); }
-.versus { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.versus { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .versus div { display: grid; gap: 4px; justify-items: start; align-content: end; }
-.versus .flag { height: 84px; max-width: 100%; }
+.versus .flag { --h: 84px; --w: 100%; }
 .versus .a b { color: var(--accent); } .versus .b b { color: var(--warn); }
-.versus b { font-size: 19px; line-height: 1.2; }
+.versus b { font-size: 19px; line-height: 1.2; max-width: 100%; overflow-wrap: anywhere; hyphens: auto; }
+.versus.mini { flex: 1; min-width: 0; gap: 12px; }
+.versus.mini .flag { --h: 54px; }
+.versus.mini b { font-size: 17px; }
+.versus.mini .a b { color: var(--right); } .versus.mini .b b { color: var(--wrong); }
 
 .ask .field { font-size: 19px; background: var(--panel); margin-top: 4px; }
 .rest { max-height: 26vh; overflow-y: auto; }
@@ -155,7 +160,7 @@ body:not(.moved) .zoom button[data-v=fit] { visibility: hidden; }
   .tabs .space { display: none; }
 }
 @media (min-width: 1100px) { .big { font-size: 32px; } .ask { padding-bottom: 18px; } .page { width: 460px; } }
-@media (max-height: 520px) { .flag.large { height: 58px; } .ask, .ask.withflag { min-height: 0; } }
+@media (max-height: 520px) { .flag.large { --h: 58px; } .ask, .ask.withflag { min-height: 0; } }
 /* a phone held sideways: question and panel stand beside the map */
 @media (max-height: 520px) and (min-width: 600px) {
   .quiz { right: auto; width: 380px; background: var(--bg); overflow-y: auto; pointer-events: auto; }

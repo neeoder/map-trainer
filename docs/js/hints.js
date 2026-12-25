@@ -84,6 +84,10 @@ const PLACES = {
   'US-KS US-NE': ['Nebraska lies above Kansas.', 'Nebraska liegt über Kansas.'],
   'CH-NW CH-OW': ['Nidwalden lies at the lake in the north, Obwalden behind it.', 'Nidwalden liegt im Norden am See, Obwalden dahinter.'],
   'CH-AI CH-AR': ['Ausserrhoden lies around the north of Innerrhoden.', 'Ausserrhoden liegt außen herum im Norden, Innerrhoden innen im Süden.'],
+  'atlanticocean pacificocean': ['The Atlantic lies between America and Europe with Africa, the Pacific between Asia and America. This map cuts it in two at the edges.', 'Der Atlantik liegt zwischen Amerika und Europa mit Afrika, der Pazifik zwischen Asien und Amerika. Diese Karte teilt ihn an den Rändern.'],
+  'indianocean pacificocean': ['The Indian Ocean lies between Africa and Australia, the Pacific between Australia and America.', 'Der Indische Ozean liegt zwischen Afrika und Australien, der Pazifik zwischen Australien und Amerika.'],
+  'arcticocean pacificocean': ['The Arctic Ocean lies around the North Pole at the top of the map, the Pacific at its left and right edge.', 'Der Arktische Ozean liegt rund um den Nordpol oben auf der Karte, der Pazifik an ihrem linken und rechten Rand.'],
+  'pacificocean southernocean': ['The Southern Ocean is the ring around Antarctica. The Pacific lies north of it, at the left and right edge of the map.', 'Der Südliche Ozean ist der Ring um die Antarktis. Der Pazifik liegt nördlich davon, am linken und rechten Rand der Karte.'],
   'AT-3 AT-4': ['Upper Austria lies upstream on the Danube, in the west.', 'Oberösterreich liegt donauaufwärts, also im Westen.'],
 };
 
@@ -112,7 +116,7 @@ export function difference(t, a, b, at, both) {
   if (k) return k[de];
   if (t.id === 'flag' || t.capital) return '';
   const p = at(a), q = at(b);
-  if (!p || !q) return '';
+  if (!p || !q || a === 'beringsea' || b === 'beringsea') return ''; // the edge of the map cuts this sea in two: no direction would be right
   const n = (Math.round(Math.atan2(p[1] - q[1], p[0] - q[0]) / (Math.PI / 4)) + 8) % 8, d = DIRECTIONS[n][de];
   if (t.layer || t.kind === 'set' || t.kind === 'terr') { // rivers, seas and mountains would need an article in both languages
     const other = DIRECTIONS[(n + 4) % 8][de];

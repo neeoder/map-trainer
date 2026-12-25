@@ -80,8 +80,12 @@ let flagData = null;
 export const loadFlags = async () => { flagData ??= await keep('data/flags.json'); };
 export function flag(id, cls = '') {
   if (!flagData?.[id]) return '';
-  if (!urls.has(id)) urls.set(id, URL.createObjectURL(new Blob([flagData[id]], { type: 'image/svg+xml' })));
-  return `<img class="flag ${cls}" src="${urls.get(id)}" alt="" draggable="false">`;
+  if (!urls.has(id)) {
+    const svg = /^<svg[^>]*>/.exec(flagData[id])[0], [, w, h] = / width="([\d.]+)" height="([\d.]+)"/.exec(svg) ?? /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+    urls.set(id, { url: URL.createObjectURL(new Blob([flagData[id]], { type: 'image/svg+xml' })), ratio: (w / h).toFixed(3) });
+  }
+  const { url, ratio } = urls.get(id);
+  return `<img class="flag ${cls}" style="--r:${ratio}" src="${url}" alt="" draggable="false">`;
 }
 
 // ---- typed answers

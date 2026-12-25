@@ -324,8 +324,9 @@ export class MapView {
     const { g, colors: c } = this, [sx, sy] = this.toScreen(x, y), f = this.free();
     g.font = `600 ${big ? 16 : 14}px Geist, system-ui, sans-serif`;
     const w = g.measureText(text).width + 18, h = big ? 30 : 26;
-    const side = w / 2 - 12, spots = [[0, -h - 13], [0, 13], [-side, -h - 13], [side, -h - 13], [-side, 13], [side, 13]].map(([dx, dy]) => [Math.max(f.x + 6, Math.min(f.x + f.w - w - 6, sx - w / 2 + dx)), sy + dy]);
-    const open = ([x, y]) => y >= f.y + 4 && !this.placed.some((b) => x < b[0] + b[2] && b[0] < x + w && y < b[1] + b[3] && b[1] < y + h);
+    const gap = big && this.pulse ? 23 : 13; // stays clear of the breathing ring around tiny places
+    const side = w / 2 - 12, spots = [[0, -h - gap], [0, gap], [-side, -h - gap], [side, -h - gap], [-side, gap], [side, gap]].map(([dx, dy]) => [Math.max(f.x + 6, Math.min(f.x + f.w - w - 6, sx - w / 2 + dx)), sy + dy]);
+    const open = ([x, y]) => y >= f.y + 4 && y + h <= f.y + f.h && !this.placed.some((b) => x < b[0] + b[2] && b[0] < x + w && y < b[1] + b[3] && b[1] < y + h);
     const spot = spots.find(open) ?? (soft ? null : spots[spots[0][1] < f.y + 4 ? 1 : 0]);
     if (!spot) return;
     const [lx, ly] = spot;

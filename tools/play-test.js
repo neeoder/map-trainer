@@ -38,6 +38,10 @@ export function look() {
     if (e.tagName === 'BUTTON' && r.height < 34) bad(`small button "${e.textContent.slice(0, 30)}"`);
     if (e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1) bad(`text wider than its button: "${e.textContent.slice(0, 40)}"`);
   }
+  for (const e of $$('#ui .flag')) {
+    const r = e.getBoundingClientRect(), real = +e.style.getPropertyValue('--r');
+    if (Math.abs(r.width / r.height / real - 1) > 0.05) bad(`a flag is squeezed: ${Math.round(r.width)} x ${Math.round(r.height)} instead of ${real} : 1`);
+  }
   const ask = $('.quiz .ask'), foot = $('.quiz .foot');
   if (ask && foot) {
     const a = ask.getBoundingClientRect(), f = foot.getBoundingClientRect();
