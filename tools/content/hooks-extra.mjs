@@ -184,7 +184,7 @@ southernalps | The backbone of New Zealand's South Island. | Das Rückgrat von N
 danube | From the Black Forest to the Black Sea, through Vienna, Bratislava, Budapest and Belgrade. | Vom Schwarzwald zum Schwarzen Meer, durch Wien, Bratislava, Budapest und Belgrad.
 rhine | From the Swiss Alps past Basel and Cologne to Rotterdam. | Aus den Schweizer Alpen über Basel und Köln nach Rotterdam.
 elbe | From Czechia past Dresden and Hamburg into the North Sea. | Aus Tschechien über Dresden und Hamburg in die Nordsee.
-oder | In the west of Poland, for a while the border with Germany. | Im Westen Polens, ein Stück weit die Grenze zu Deutschland.
+oder | In the west of Poland. A long stretch of it is the border with Germany. | Im Westen Polens, ein Stück weit die Grenze zu Deutschland.
 vistula | Poland's longest river, past Kraków and Warsaw. | Polens längster Fluss, an Krakau und Warschau vorbei.
 rhone | From the Swiss Alps through Lake Geneva and past Lyon into the Mediterranean. | Aus den Schweizer Alpen durch den Genfersee und an Lyon vorbei ins Mittelmeer.
 loire | France's longest river, with all the castles. | Frankreichs längster Fluss, mit den vielen Schlössern.
