@@ -166,4 +166,4 @@ body:not(.moved) .zoom button[data-v=fit] { visibility: hidden; }
   .under .panel { max-height: calc(100dvh - 80px); }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
-.qr { width: 100%; max-width: 340px; display: block; border-radius: 10px; margin: 0 auto 10px; }
+.qr { width: 100%; max-width: 420px; display: block; border-radius: 10px; margin: 0 auto 10px; }

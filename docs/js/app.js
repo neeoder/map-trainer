@@ -3,7 +3,7 @@ import { ui, tr, name, load, topics, topic, places, VIEWS, loadFlags, loadHooks,
 import { MapView } from './map.js';
 import { Sitting, Test, Practice, level, isDue, passes, RECHECK_AFTER } from './learn.js';
 import { known } from './hints.js';
-import { Quiz, showMap, partsOf, anchorOf, icon, esc, langSwitch, sayButton, typing } from './quiz.js';
+import { Quiz, showMap, partsOf, anchorOf, beside, icon, esc, langSwitch, sayButton, typing } from './quiz.js';
 import { Fill, sectionOf } from './fill.js';
 import { store, save, reset, broken } from './store.js';
 import { movePage, moveAction, importFrom } from './move.js';
@@ -167,7 +167,7 @@ async function mapPage(id, viewId) {
       ${vs.length > 1 ? `<select data-change="view" aria-label="${tr('Section', 'Ausschnitt')}">${vs.map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${name(VIEWS.find((y) => y.id === x))}</option>`).join('')}</select>` : ''}
       <select data-change="colour" aria-label="${tr('Colours show', 'Farben zeigen')}">${topics.map((x) => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${name(x)}</option>`).join('')}</select><span class="space"></span>${langSwitch()}</div>
     <div class="under foot"><div class="panel" id="card">${legend()}<p class="dim">${tr('Tap a place to see what it is.', 'Tippe auf einen Ort, um zu sehen, was es ist.')}</p></div></div>`;
-  const room = () => { const p = root.querySelector('.under').getBoundingClientRect(), top = root.querySelector('.tabs').offsetHeight + 4; map.setInset(p.width < map.w - 1 ? { top, left: p.right, right: 0, bottom: 0 } : { top, bottom: p.height + 8, left: 0, right: 0 }); };
+  const room = () => { const p = root.querySelector('.under').getBoundingClientRect(), top = root.querySelector('.tabs').offsetHeight + 4; map.setInset(beside() ? { top, left: p.right, right: 0, bottom: 0 } : { top, bottom: p.height + 8, left: 0, right: 0 }); };
   room();
   map.fit(map.view.frames.all, 0);
   paintKnown(st);

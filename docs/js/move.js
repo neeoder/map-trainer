@@ -24,7 +24,7 @@ async function fill() {
   let code = await encode(topics, store.facts, store.notes), left = '';
   if (address(code).length > LIMIT && Object.keys(store.notes).length) { code = await encode(topics, store.facts); left = tr('Your own memory hooks are too long for the code. The link contains them.', 'Deine Eselsbrücken sind zu lang für den Code. Im Link sind sie dabei.'); }
   const n = Object.values(store.facts).filter((f) => f.s === 2).length;
-  box.innerHTML = `${qr(address(code))}<p class="small dim">${tr(`${n} learned places are in this code.`, `In diesem Code stecken ${n} gelernte Orte.`)} ${left}</p>`;
+  box.innerHTML = `${qr(address(code))}<p class="small dim">${tr(`${n} learned places are in this code.`, `In diesem Code stecken ${n} gelernte Orte.`)} ${left} ${address(code).length > LIMIT ? tr('It is a large code: if the camera does not read it, send yourself the link instead.', 'Der Code ist groß: Wenn die Kamera ihn nicht liest, schick dir stattdessen den Link.') : ''}</p>`;
 }
 
 export async function moveAction(what, value, again) {

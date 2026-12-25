@@ -319,15 +319,16 @@ export class MapView {
     }
   }
 
-  /** `soft`: left out if it would cover another label. */
+  /** Above the place, below it, or moved sideways, wherever no other label is. `soft`: left out if there is no room. */
   label({ x, y, text, color, big, soft }) {
     const { g, colors: c } = this, [sx, sy] = this.toScreen(x, y), f = this.free();
     g.font = `600 ${big ? 16 : 14}px Geist, system-ui, sans-serif`;
     const w = g.measureText(text).width + 18, h = big ? 30 : 26;
-    const lx = Math.max(f.x + 6, Math.min(f.x + f.w - w - 6, sx - w / 2));
-    const taken = (y) => this.placed.some((b) => lx < b[0] + b[2] && b[0] < lx + w && y < b[1] + b[3] && b[1] < y + h);
-    let ly = sy - h - 13; if (ly < f.y + 4 || (taken(ly) && !taken(sy + 13))) ly = sy + 13;
-    if (soft && taken(ly)) return;
+    const side = w / 2 - 12, spots = [[0, -h - 13], [0, 13], [-side, -h - 13], [side, -h - 13], [-side, 13], [side, 13]].map(([dx, dy]) => [Math.max(f.x + 6, Math.min(f.x + f.w - w - 6, sx - w / 2 + dx)), sy + dy]);
+    const open = ([x, y]) => y >= f.y + 4 && !this.placed.some((b) => x < b[0] + b[2] && b[0] < x + w && y < b[1] + b[3] && b[1] < y + h);
+    const spot = spots.find(open) ?? (soft ? null : spots[spots[0][1] < f.y + 4 ? 1 : 0]);
+    if (!spot) return;
+    const [lx, ly] = spot;
     this.placed.push([lx, ly, w, h]);
     g.beginPath(); g.roundRect(lx, ly, w, h, 8); g.fillStyle = c.tag; g.fill(); g.strokeStyle = color; g.lineWidth = 1.5; g.stroke();
     g.fillStyle = color; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(text, lx + 9, ly + h / 2 + 0.5);

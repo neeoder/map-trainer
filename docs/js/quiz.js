@@ -19,10 +19,13 @@ export const icon = (n) => ICON[n].replace('<svg', '<svg class="ico" aria-hidden
 export const sayButton = (text) => (canSpeak() ? `<button class="round say" data-do="say" data-v="${esc(text)}" aria-label="${tr('Read aloud', 'Vorlesen')}">${icon('say')}</button>` : '');
 export const zoomButtons = () => `<div class="zoom"><button data-do="zoom" data-v="in" aria-label="${tr('Zoom in', 'Vergrößern')}">${icon('plus')}</button><button data-do="zoom" data-v="out" aria-label="${tr('Zoom out', 'Verkleinern')}">${icon('minus')}</button><button data-do="zoom" data-v="fit" aria-label="${tr('Back to the whole section', 'Zurück zum Ausschnitt')}">${icon('frame')}</button></div>`;
 
-/** What the question and the panel cover of the map. On a phone held sideways both stand in a column beside it. */
+/** A phone held sideways: question and panel stand in a column beside the map (same condition as in app.css). */
+export const beside = () => matchMedia('(max-height: 520px) and (min-width: 600px)').matches;
+
+/** What the question and the panel cover of the map. */
 export function covered(root, map, bottom) {
-  const at = (s) => root.querySelector(s)?.getBoundingClientRect(), column = at('.quiz');
-  if (column.width < map.w - 1) return { top: 0, bottom: 0, left: column.right, right: 0 };
+  const at = (s) => root.querySelector(s)?.getBoundingClientRect();
+  if (beside()) return { top: 0, bottom: 0, left: at('.quiz').right, right: 0 };
   return { top: (at('.ask') ?? at('.bar')).bottom + 4, bottom: bottom ?? map.h - at('.foot').top + 8, left: 0, right: 0 };
 }
 

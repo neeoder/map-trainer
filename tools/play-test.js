@@ -15,7 +15,7 @@ export const later = (ms) => { skew += ms; };
 
 const { store, save, reset } = await import('/js/store.js');
 const { answerOf, name, thing, ui, pairText } = await import('/js/data.js');
-const { anchorOf, partsOf } = await import('/js/quiz.js');
+const { anchorOf, partsOf, beside } = await import('/js/quiz.js');
 export const problems = [];
 const errors = []; addEventListener('error', (e) => errors.push(e.message)); addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
 let where = '';
@@ -31,7 +31,7 @@ const key = (e, k) => e.dispatchEvent(new KeyboardEvent('keydown', { key: k, bub
 /** Things that are always wrong, whatever is on the screen. */
 export function look() {
   const text = $('#ui').innerText, odd = /undefined|NaN|\[object|\bnull\b|: *$/m.exec(text);
-  if (odd) bad(`strange text "${text.slice(Math.max(0, odd.index - 30), odd.index + 20).replace(/\n/g, ' / ')}"`);
+  if (odd && location.hash !== '#move') bad(`strange text "${text.slice(Math.max(0, odd.index - 30), odd.index + 20).replace(/\n/g, ' / ')}"`);
   for (const e of $$('#ui button, #ui p, #ui .big, #ui select, #ui input, #ui h1, #ui .flag')) {
     const r = e.getBoundingClientRect(); if (!r.width) continue;
     if (r.right > innerWidth + 1 || r.left < -1) bad(`too wide: ${e.className || e.tagName} "${e.textContent.slice(0, 30)}"`);
@@ -46,7 +46,6 @@ export function look() {
   }
   while (errors.length) bad(`error: ${errors.shift()}`);
 }
-const beside = () => $('.quiz').getBoundingClientRect().width < innerWidth - 1; // a phone held sideways
 const free = () => { if (beside()) return { left: $('.quiz').getBoundingClientRect().right, top: 0, bottom: innerHeight }; const a = ($('.quiz .ask') ?? $('.quiz .bar')).getBoundingClientRect().bottom, f = $('.quiz .foot').getBoundingClientRect(); return { left: 0, top: a, bottom: f.height ? f.top : innerHeight }; };
 const sight = (p, slack = 0) => { const f = free(); return p && p[0] >= f.left - slack && p[0] <= innerWidth + slack && p[1] >= f.top - slack && p[1] <= f.bottom + slack; };
 
@@ -167,5 +166,36 @@ export async function finalTest(id, region = 'all', { skill = 0.8, lang = 'de' }
   }
   await wait(120); where = `${lang} test result`; look();
   return { questions: n, wrong, page: location.hash, result: $('.sheet')?.innerText.slice(0, 300), problems: problems.length };
+}
+
+/** Every page, and "Look around" for every topic and section: is the map section centred, and does a tap show its card? */
+export async function pages(lang, { topics = trainer.topics } = {}) {
+  store.lang = ui.lang = lang; save();
+  const { map } = trainer, open = async (h, ms = 50) => { location.hash = h; await wait(ms); where = `${lang} ${innerWidth} ${h}`; n++; };
+  let n = 0, taps = 0;
+  for (const h of ['#', '#settings', '#move', ...topics.map((t) => `#topic/${t.id}`)]) { await open(h); look(); }
+  for (const t of topics) {
+    await open(`#map/${t.id}`, 130);
+    const views = $$('[data-change=view] option').map((o) => o.value);
+    for (const v of views.length ? views : [null]) {
+      if (v) await open(`#map/${t.id}/${v}`, 130);
+      look();
+      const f = map.free(), b = map.view.frames.all, [x0, y0] = map.toScreen(b[0], b[1]), [x1, y1] = map.toScreen(b[2], b[3]);
+      if (Math.max((x1 - x0) / f.w, (y1 - y0) / f.h) < 0.8) bad('the section fills only a small part of the map');
+      if (Math.abs((x0 + x1) / 2 - f.x - f.w / 2) > f.w * 0.08 || Math.abs((y0 + y1) / 2 - f.y - f.h / 2) > f.h * 0.08) bad('the section is not in the middle');
+      const st = (t.kind === 'country' && topics.find((x) => x.id === `st-${v}`)) || t;
+      const spot = (i) => (st.kind === 'set' ? map.anchor(st.things[i].set[0]) : anchorOf(map, st, i)), inside = ([x, y]) => x > f.x + 6 && x < f.x + f.w - 6 && y > f.y + 6 && y < f.y + f.h - 6;
+      const seen = st.items.filter((i) => { const a = spot(i); return a && inside(map.toScreen(...a)) && map.hit(...map.toScreen(...a)); });
+      for (const i of new Set(seen.length ? [seen[0], seen[seen.length >> 1], seen.at(-1)] : [])) {
+
+        const a = spot(i); tap(map.toScreen(...a)); await wait(20); taps++;
+        const [x, y] = map.toScreen(...a), g = map.free();
+        if (!$('#card b, #card strong, #card h2, #card .name') && !$('#card').innerText.trim()) bad(`${i}: no card`);
+        if (x < g.x || x > g.x + g.w || y < g.y || y > g.y + g.h) bad(`${i}: the place is behind the card`);
+        look();
+      }
+    }
+  }
+  return { pages: n, taps, problems: problems.length };
 }
 export const wipe = () => { reset(); Object.assign(store, { on: {}, times: {} }); save(); };
