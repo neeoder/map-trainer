@@ -106,13 +106,18 @@ const AFTER = {
 const after = (o, id) => AFTER[id]?.[ui.lang === 'de' ? 1 : 0] ?? (ui.lang === 'de' && id.startsWith('CH-') ? `dem Kanton ${o.de}` : name(o));
 const DIRECTIONS = [['east', 'östlich'], ['south-east', 'südöstlich'], ['south', 'südlich'], ['south-west', 'südwestlich'], ['west', 'westlich'], ['north-west', 'nordwestlich'], ['north', 'nördlich'], ['north-east', 'nordöstlich']];
 
-/** One line that helps to tell a from b. `at` gives the position of an item on the map. */
-export function difference(t, a, b, at) {
+/** One line that helps to tell a from b. `at` gives the position of an item on the map, `both` asks for a line about both of them. */
+export function difference(t, a, b, at, both) {
   const de = ui.lang === 'de' ? 1 : 0, k = known(t, a, b);
   if (k) return k[de];
   if (t.id === 'flag' || t.capital) return '';
   const p = at(a), q = at(b);
   if (!p || !q) return '';
-  const d = DIRECTIONS[(Math.round(Math.atan2(p[1] - q[1], p[0] - q[0]) / (Math.PI / 4)) + 8) % 8][de];
+  const n = (Math.round(Math.atan2(p[1] - q[1], p[0] - q[0]) / (Math.PI / 4)) + 8) % 8, d = DIRECTIONS[n][de];
+  if (t.layer || t.kind === 'set' || t.kind === 'terr') { // rivers, seas and mountains would need an article in both languages
+    const other = DIRECTIONS[(n + 4) % 8][de];
+    if (both) return de ? `${t.things[a].de}: weiter ${d}. ${t.things[b].de}: weiter ${other}.` : `${t.things[a].en}: further ${d}. ${t.things[b].en}: further ${other}.`;
+    return de ? `Die richtige Stelle liegt weiter ${d}.` : `The right place is further ${d}.`;
+  }
   return de ? `${name(t.things[a])} liegt ${d} von ${after(t.things[b], b)}.` : `${name(t.things[a])} is ${d} of ${after(t.things[b], b)}.`;
 }

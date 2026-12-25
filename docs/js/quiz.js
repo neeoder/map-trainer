@@ -2,7 +2,7 @@
 import { tr, name, loadView, loadLayer, loadFlags, places, topics, answerOf, thing, tappedName, flag, match } from './data.js';
 import { difference } from './hints.js';
 import { store, save } from './store.js';
-import { prepare } from './map.js';
+import { prepare, middle } from './map.js';
 
 const DIRECT = 650; // ms until the next question follows a right answer
 export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -20,14 +20,14 @@ export async function showMap(map, topic, group) {
   const v = await loadView(group.view);
   map.setView(v);
   map.byPart = topic.kind === 'cont';
-  map.quiet = !['country', 'state'].includes(topic.kind);
+  map.quiet = !['country', 'state', 'terr'].includes(topic.kind);
   map.asked = new Set(topic.items);
   map.sets = null; map.layer = null;
   if (topic.kind === 'set') map.sets = topic.things;
   if (topic.layer) {
     const file = await loadLayer(topic.layer);
     const data = file[group.view];
-    map.layer = topic.layer === 'city' ? { type: 'dots', items: data } : { type: topic.lines ? 'line' : 'area', under: topic.under, shapes: (data.ready ??= prepare(data, !topic.lines)) };
+    map.layer = topic.layer === 'city' ? { type: 'dots', items: data } : { type: topic.lines ? 'line' : 'area', under: topic.under, tone: topic.tone, shapes: (data.ready ??= prepare(data, !topic.lines)) };
   }
   return v;
 }
@@ -46,7 +46,6 @@ export function anchorOf(map, topic, item) {
   if (map.layer) { const s = map.layer.shapes.find((i) => i.id === item); return s && middle(s); }
   return map.anchor(item);
 }
-const middle = (s) => { const r = s.rings.reduce((a, b) => (b.length > a.length ? b : a)); if (!s.closed) { const i = (r.length >> 2) * 2; return [r[i], r[i + 1]]; } let x = 0, y = 0; for (let i = 0; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; } return [(2 * x) / r.length, (2 * y) / r.length]; };
 
 export class Quiz {
   constructor({ root, map, engine, mode, minutes, onEnd }) {
@@ -73,7 +72,7 @@ export class Quiz {
     const q = this.engine.next();
     if (!q) return this.finish();
     const { map } = this, group = q.topic.group.get(q.item);
-    Object.assign(this, { q, phase: 'load', typed: '', given: null, result: null, said: null, options: null });
+    Object.assign(this, { q, phase: 'load', typed: '', given: null, result: null, said: null, options: null, typo: false, country: null });
     if (q.topic.id === 'flag') await loadFlags();
     const v = await showMap(map, q.topic, group);
     if (this.closed) return;
@@ -92,8 +91,9 @@ export class Quiz {
 
   /** The group's part of the map; for later questions wider, as long as the places stay large enough to tell apart. */
   frame(v, group, q) {
-    const tight = v.frames[group.id], all = v.frames.all;
+    const tight = group.frame ?? v.frames[group.id], all = v.frames.all;
     if (!tight || q.phase === 'test') return all;
+    if (group.frame) return tight;
     const { map } = this, sizes = group.items.map((i) => Math.sqrt(map.shapes.find((s) => s.id === i)?.area ?? 0)).sort((a, b) => a - b), mid = sizes[sizes.length >> 1];
     let t = q.phase === 'recheck' ? 1 : q.phase === 'open' && q.right ? 0.4 : 0;
     for (; t > 0; t -= 0.15) { const f = tight.map((x, i) => x + (all[i] - x) * t); if (map.target(f).k * mid >= 17) return f; }
@@ -113,7 +113,7 @@ export class Quiz {
     if (t.kind === 'cont') { const id = map.hit(x, y); return id === 'RU~AS' ? 'AS' : id === 'RU~EU' ? 'EU' : map.view.continents[id] ?? null; }
     const id = map.hit(x, y, t.kind === 'set' ? undefined : q.item);
     if (t.kind !== 'set' || !id) return id;
-    if (t.things[q.item].set.includes(id)) return q.item;
+    if (t.things[q.item].set.includes(id) || t.things[q.item].also?.includes(id)) return q.item;
     this.country = id;
     return t.items.filter((i) => t.things[i].set.includes(id)).sort((a, b) => t.things[a].set.length - t.things[b].set.length)[0] ?? id;
   }
@@ -124,7 +124,7 @@ export class Quiz {
     if (phase === 'wrong' && this.hit(x, y) === q.item) return this.go();
     if (phase !== 'ask' || q.form !== 'tap') return;
     const id = this.hit(x, y);
-    if (!id) return;
+    if (!id) return this.tell(tr('Nothing there. Try again.', 'Da ist nichts. Noch mal.'));
     if (places.territories[id]?.of === q.item) return this.tell(tr(`That is ${tappedName(id)}. Tap the country itself.`, `Das ist ${tappedName(id)}. Tippe das Land selbst an.`));
     this.answer(id === q.item, id);
   }
@@ -132,7 +132,7 @@ export class Quiz {
   tell(text) { const e = this.root.querySelector('.tell'); if (e) { e.textContent = text; e.hidden = false; } }
 
   answer(right, given = null) {
-    const { q, map } = this, c = map.colors;
+    const { q, map } = this;
     const end = this.firstKey || performance.now();
     this.given = given;
     this.result = this.engine.answer({ right, ms: Math.max(0, end - this.t0 - map.moved - this.away), given });
@@ -144,14 +144,13 @@ export class Quiz {
     if (right) {
       if (navigator.vibrate && touch()) navigator.vibrate(12);
       const note = this.result.known && q.topic.id === 'cap' && thing(q.topic, q.item).note;
-      this.timer = setTimeout(() => this.next(), note ? 3200 : this.result.typo || q.form !== 'tap' ? DIRECT + 350 : DIRECT);
+      this.timer = setTimeout(() => this.next(), note ? 3200 : this.typo ? 2200 : q.form !== 'tap' ? DIRECT + 350 : DIRECT);
     } else if (q.form !== 'pick' || map.view) {
       // make sure that the right place is in sight and not behind the panel
       const a = anchorOf(map, q.topic, q.item), panel = this.root.querySelector('.foot').getBoundingClientRect();
       map.setInset({ ...map.inset, bottom: map.h - panel.top + 8 });
       if (a) { const [x, y] = map.toScreen(...a), f = map.free(); if (x < 24 || x > map.w - 24 || y < f.y + 20 || y > f.y + f.h - 20) map.fly({ ...map.cam, x: a[0], y: a[1] }, 300); }
     }
-    c;
   }
 
   /** Shows the right place, and what was tapped or named instead. */
@@ -172,7 +171,7 @@ export class Quiz {
       if (dot) map.marks.push({ x: dot[0], y: dot[1], color: c.text });
       map.labels.push({ x: p[0], y: p[1], text: q.topic.capital ? `${name(answerOf(q.topic, q.item))} · ${name(o)}` : name(o), color: c.right, big: true });
     }
-    map.pulse = right ? null : partsOf(map, q.topic, q.item)[0];
+    map.pulse = right ? null : partsOf(map, q.topic, q.item);
     map.draw();
   }
 
@@ -204,7 +203,7 @@ export class Quiz {
     const value = this.root.querySelector('input')?.value ?? '';
     const r = match(value, this.q.topic, this.q.item);
     this.said = r.empty || r.right || r.given ? null : value.trim();
-    this.typo = r.typo;
+    this.typo = !!r.typo;
     this.answer(r.right, r.given);
   }
 
@@ -268,7 +267,7 @@ export class Quiz {
     const tag = q.phase === 'drill' ? `<b class="tag warn">${tr('Mix-up training', 'Verwechslung')}</b>` : q.phase === 'new' ? `<b class="tag">${tr('new', 'neu')}</b>` : q.phase === 'recheck' ? `<b class="tag">${tr('re-check', 'Kontrolle')}</b>` : '';
     const head = `<div class="kind">${tr(...t.one)}${tag}</div>`;
     const tick = done ? `<span class="tick">${icon('ok')}</span>` : '';
-    const line = (s) => `<div class="how">${s}</div>`;
+    const line = (s) => (s ? `<div class="how">${s}</div>` : '');
     if (t.id === 'flag') {
       if (q.form === 'pick') return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(tr('Which flag is it?', 'Welche Flagge gehört dazu?'))}`;
       const text = phase === 'ask' ? (q.form === 'tap' ? tr('Tap the country.', 'Tippe das Land an.') : tr('Whose flag is this?', 'Wessen Flagge ist das?')) : '';
@@ -278,7 +277,7 @@ export class Quiz {
       if (q.form === 'tap') return `${head}<div class="big">${esc(name(answerOf(t, q.item)))}${tick}</div>${line(phase === 'ask' ? (t.kind === 'country' ? tr('Tap its country.', 'Tippe das Land dazu an.') : tr('Tap its state.', `Tippe ${t.location === 'st-DE' ? 'das Bundesland' : 'den Bundesstaat'} dazu an.`)) : esc(name(o)))}`;
       return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr('What is its capital?', 'Wie heißt die Hauptstadt?') : esc(name(answerOf(t, q.item))))}`;
     }
-    if (q.form === 'tap' || phase !== 'ask') return `${head}<div class="big">${esc(name(o))}${tick}</div>${phase === 'ask' ? line(tr('Tap it on the map.', 'Tippe auf die Stelle in der Karte.')) : ''}`;
+    if (q.form === 'tap' || phase !== 'ask') return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr('Tap it on the map.', 'Tippe auf die Stelle in der Karte.') : owner(t, q.item))}`;
     return `${head}<div class="big">${tr('What is this called?', 'Wie heißt das?')}</div>`;
   }
 
@@ -294,14 +293,14 @@ export class Quiz {
     if (phase === 'revealed') return `<div class="panel"><p class="sol">${esc(pair)}</p><div class="two"><button data-do="knew" data-v="0">${tr("Didn't know", 'Nicht gewusst')}</button><button class="main" data-do="knew" data-v="1">${tr('Knew it', 'Gewusst')}</button></div></div>`;
     if (phase === 'right') return result?.slow ? `<p class="pill">${tr('Right, but slow. It comes again.', 'Richtig, aber langsam. Kommt noch mal.')}</p>` : this.typo ? `<p class="pill">${tr('Right. Spelling:', 'Richtig. Schreibweise:')} <b>${esc(name(answerOf(t, q.item)))}</b></p>` : t.id === 'cap' && result?.known && o.note ? `<p class="pill">${esc(tr(...o.note))}</p>` : '';
     if (phase === 'mixup') {
-      const { a, b } = result.mixup, text = difference(t, a, b, (i) => anchorOf(this.map, t, i));
+      const { a, b } = result.mixup, text = difference(t, a, b, (i) => anchorOf(this.map, t, i), true);
       const side = (i, cls) => `<div class="${cls}">${t.id === 'flag' ? flag(i, 'large') : ''}<b>${esc(t.capital ? `${name(answerOf(t, i))}` : name(thing(t, i)))}</b>${t.capital ? `<span>${esc(name(thing(t, i)))}</span>` : ''}</div>`;
       return `<div class="panel"><p class="kind">${tr('You mix these up', 'Die beiden verwechselst du')}</p><div class="versus">${side(a, 'a')}${side(b, 'b')}</div>${text ? `<p>${esc(text)}</p>` : ''}<button class="main wide" data-do="go">${tr('Train them now', 'Jetzt üben')}</button></div>`;
     }
     // a miss
     const other = given && t.things[given], wrote = this.said;
-    const title = other ? (t.capital && q.form !== 'tap' ? tr(`${name(answerOf(t, given))} belongs to ${name(other)}.`, `${name(answerOf(t, given))} gehört zu: ${name(other)}.`) : q.form === 'tap' ? tr(`That was ${name(other)}.`, `Das war ${name(other)}.`) : tr(`Not ${name(other)}.`, `Nicht ${name(other)}.`))
-      : given ? tr(`That was ${tappedName(given)}.`, `Das war ${tappedName(given)}.`) : wrote ? tr(`Not "${wrote}".`, `Nicht „${wrote}“.`) : '';
+    const title = other ? (t.capital && q.form !== 'tap' ? tr(`${name(answerOf(t, given))} belongs to ${name(other)}.`, `${name(answerOf(t, given))} gehört zu: ${name(other)}.`) : q.form === 'tap' ? tr(`You tapped: ${name(other)}`, `Angetippt: ${name(other)}`) : tr(`Not this one: ${name(other)}`, `Nicht das hier: ${name(other)}`))
+      : given ? tr(`You tapped: ${tappedName(given)}`, `Angetippt: ${tappedName(given)}`) : wrote ? tr(`Not "${wrote}".`, `Nicht „${wrote}“.`) : '';
     const text = other ? difference(t, q.item, given, (i) => anchorOf(this.map, t, i)) : '';
     const hook = store.notes[q.key];
     return `<div class="panel miss">${title ? `<p class="no">${icon('x')}<span>${esc(title)}</span></p>` : ''}
@@ -313,6 +312,8 @@ export class Quiz {
   }
 }
 
+/** Whom a territory belongs to. */
+const owner = (t, item) => { const o = t.kind === 'terr' && places.countries[places.territories[item].of]; return o ? tr(`Belongs to: ${o.en}`, `Gehört zu: ${o.de}`) : t.kind === 'terr' ? tr('Status disputed', 'Status umstritten') : ''; };
 const shuffle = (l) => l.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 export const langSwitch = () => `<div class="lang" role="group" aria-label="${tr('Language of all names', 'Sprache aller Namen')}">${['en', 'de'].map((l) => `<button data-do="lang" data-v="${l}" aria-pressed="${tr('en', 'de') === l}">${l.toUpperCase()}</button>`).join('')}</div>`;
 export { topics };

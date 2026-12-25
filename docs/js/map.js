@@ -213,11 +213,15 @@ export class MapView {
 
   hitLayer(x, y, k, wanted) {
     const L = this.layer;
-    if (L.type === 'dots') { let b = null; for (const p of L.items) { const d = Math.hypot(p.x - x, p.y - y) * k; if (d < 26 && (!b || d < b.d)) b = { id: p.id, d }; } return b?.id ?? null; }
+    if (L.type === 'dots') { let b = null; for (const p of L.items) { const d = Math.hypot(p.x - x, p.y - y) * k; if (p.id === wanted && d < 10) return wanted; if (d < 26 && (!b || d < b.d)) b = { id: p.id, d }; } return b?.id ?? null; }
     if (L.type === 'line') { let b = null; for (const s of L.shapes) { const d = nearest(s, x, y, 22 / k) * k - (s.id === wanted ? 4 : 0); if (d < 18 && (!b || d < b.d)) b = { id: s.id, d }; } return b?.id ?? null; }
-    let b = null; // areas may overlap: the smaller one wins, the wanted one always
-    for (const s of L.shapes) if (contains(s, x, y) || (Math.sqrt(s.area) * k < 30 && nearest(s, x, y, 18 / k) * k < 18)) { if (s.id === wanted) return wanted; if (!b || s.area < b.area) b = s; }
-    if (!b && wanted) for (const s of L.shapes) if (s.id === wanted && nearest(s, x, y, 12 / k) * k < 12) return wanted;
+    // areas may overlap: the smaller one wins, the wanted one always; beside them the nearest one counts
+    const small = (s) => Math.sqrt(s.area) * k < 30, w = wanted && L.shapes.find((s) => s.id === wanted);
+    let b = null;
+    for (const s of L.shapes) if (contains(s, x, y)) { if (s === w) return wanted; if (!b || s.area < b.area) b = s; }
+    if (w) { const far = b ? 8 : small(w) ? 18 : 12; if (nearest(w, x, y, far / k) * k < far) return wanted; }
+    if (b) return b.id;
+    for (const s of L.shapes) if (small(s)) { const d = nearest(s, x, y, 18 / k) * k; if (d < 18 && (!b || d < b.d)) b = { id: s.id, d }; }
     return b?.id ?? null;
   }
 
@@ -258,9 +262,16 @@ export class MapView {
       g.beginPath(); g.arc(x, y, p ? 10 : 8, 0, 7); g.fillStyle = p ? p.fill : c.ringFill; g.globalAlpha = p ? 0.45 : 1; g.fill(); g.globalAlpha = 1;
       g.strokeStyle = p?.fill ?? c.ring; g.lineWidth = p ? 2.5 : 1.4; g.stroke();
     }
-    if (this.dots) for (const d of this.dots) {
+    if (this.layer?.type === 'area') for (const s of this.layer.shapes) { // coloured, but too small to see
+      const p = this.paint.get(s.id); if (!p || Math.sqrt(s.area) * cam.k > 12) continue;
+      const [x, y] = this.toScreen(...middle(s));
+      g.beginPath(); g.arc(x, y, 10, 0, 7); g.fillStyle = p.fill; g.globalAlpha = 0.4; g.fill(); g.globalAlpha = 1; g.strokeStyle = p.fill; g.lineWidth = 2.5; g.stroke();
+    }
+    const dots = this.layer?.type === 'dots' ? this.layer.items : this.dots;
+    if (dots) for (const d of dots) {
+      const p = this.paint.get(d.id);
       const [x, y] = this.toScreen(d.x, d.y); if (x < -9 || y < -9 || x > this.w + 9 || y > this.h + 9) continue;
-      g.beginPath(); g.arc(x, y, d.big ? 5.5 : 3, 0, 7); g.fillStyle = d.color ?? c.dot; g.fill(); g.strokeStyle = c.border; g.lineWidth = 1.2; g.stroke();
+      g.beginPath(); g.arc(x, y, p ? 7.5 : 4.5, 0, 7); g.fillStyle = p?.fill ?? c.dot; g.fill(); g.strokeStyle = c.border; g.lineWidth = 1.2; g.stroke();
     }
     for (const m of this.marks) { const [x, y] = this.toScreen(m.x, m.y); g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fillStyle = m.color; g.fill(); g.strokeStyle = c.border; g.lineWidth = 2; g.stroke(); }
     if (this.pulse) this.glow();
@@ -270,9 +281,9 @@ export class MapView {
   /** A breathing outline around the right place after a miss. */
   glow() {
     const { g, colors: c, dpr, cam } = this, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const t = still ? 1 : 0.5 + 0.5 * Math.sin(performance.now() / 260), s = this.shapes.filter((q) => q.id === this.pulse || q.part === this.pulse), a = this.anchor(this.pulse);
+    const t = still ? 1 : 0.5 + 0.5 * Math.sin(performance.now() / 260), ids = [this.pulse].flat(), hit = (q) => ids.includes(q.id) || ids.includes(q.part), s = (this.layer ? this.layer.shapes ?? [] : this.shapes).filter(hit), dot = this.layer?.items?.find(hit), a = dot ? [dot.x, dot.y] : this.layer ? null : this.anchor(ids[0]);
     g.strokeStyle = c.right; g.globalAlpha = 0.25 + 0.5 * t;
-    if (s.length && !this.isTiny(s[0])) {
+    if (s.length && (s.length > 1 || this.layer || !this.isTiny(s[0]))) {
       const f = this.free();
       g.setTransform(dpr * cam.k, 0, 0, dpr * cam.k, dpr * (f.x + f.w / 2 - cam.x * cam.k), dpr * (f.y + f.h / 2 - cam.y * cam.k));
       g.lineWidth = (4 + 5 * t) / cam.k; for (const q of s) g.stroke(q.path);
@@ -289,9 +300,9 @@ export class MapView {
       if (!visible(s)) continue;
       const p = this.paint.get(s.id);
       if (L.type === 'line') { g.strokeStyle = p?.fill ?? c.river; g.lineWidth = (p ? 4 : 1.7) * px; g.lineCap = 'round'; g.stroke(s.path); continue; }
-      if (!p) continue;
-      g.globalAlpha = L.under ? 0.85 : 0.6; g.fillStyle = p.fill; g.fill(s.path, 'evenodd'); g.globalAlpha = 1;
-      if (Math.sqrt(s.area) < 16 * px) { g.strokeStyle = p.fill; g.lineWidth = 9 * px; g.stroke(s.path); }
+      if (!p && L.under) continue;
+      g.globalAlpha = L.under ? 0.85 : p ? 0.75 : 1; g.fillStyle = p?.fill ?? (L.tone === 'water' ? c.river : c.relief); g.fill(s.path, 'evenodd'); g.globalAlpha = 1;
+      if (Math.sqrt(s.area) < 16 * px && (p || !L.under)) { g.strokeStyle = g.fillStyle; g.lineWidth = 4 * px; g.stroke(s.path); }
     }
   }
 
@@ -306,6 +317,17 @@ export class MapView {
   }
 }
 
+/** A point that lies on the shape: halfway along a line, in the widest part of an area at the height of its middle. */
+export const middle = (s) => {
+  const r = s.rings.reduce((a, b) => (b.length > a.length ? b : a));
+  if (!s.closed) { const i = (r.length >> 2) * 2; return [r[i], r[i + 1]]; }
+  let x = 0, y = 0; for (let i = 0; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; }
+  x *= 2 / r.length; y *= 2 / r.length;
+  const cuts = []; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if (r[i + 1] > y !== r[j + 1] > y) cuts.push(((r[j] - r[i]) * (y - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]);
+  cuts.sort((a, b) => a - b);
+  let best = null; for (let i = 0; i + 1 < cuts.length; i += 2) { const w = cuts[i + 1] - cuts[i]; if (!best || w > best.w) best = { w, x: (cuts[i] + cuts[i + 1]) / 2 }; }
+  return [best ? best.x : x, y];
+};
 const outline = (rings) => { const [a, b] = rings.map(decode); let d = `M${a[0]} ${a[1]}`; for (let i = 2; i < a.length; i += 2) d += `L${a[i]} ${a[i + 1]}`; for (let i = b.length - 2; i >= 0; i -= 2) d += `L${b[i]} ${b[i + 1]}`; return d + 'Z'; };
 const contains = (s, x, y) => { if (!s.closed || x < s.box[0] || x > s.box[2] || y < s.box[1] || y > s.box[3]) return false; let n = 0; for (const r of s.rings) if (inRing(r, x, y)) n++; return n % 2 === 1; };
 const nearest = (s, x, y, max) => {

@@ -9,7 +9,7 @@ import { movePage, moveAction, importFrom } from './move.js';
 
 const root = document.getElementById('ui');
 const css = getComputedStyle(document.documentElement), color = (n) => css.getPropertyValue(`--${n}`).trim();
-const COLORS = { space: color('bg'), sea: color('sea'), land: color('land'), context: color('context'), border: color('sea'), ring: '#8c95a8', ringFill: 'rgb(140 149 168 / .28)', river: '#6f96c4', dot: color('text'), tag: 'rgb(13 15 19 / .92)', accent: color('accent'), right: color('right'), wrong: color('wrong'), warn: color('warn'), text: color('text') };
+const COLORS = { space: color('bg'), sea: color('sea'), land: color('land'), context: color('context'), border: color('sea'), ring: '#8c95a8', ringFill: 'rgb(140 149 168 / .28)', river: '#6f96c4', relief: 'rgb(214 178 122 / .3)', dot: color('text'), tag: 'rgb(13 15 19 / .92)', accent: color('accent'), right: color('right'), wrong: color('wrong'), warn: color('warn'), text: color('text') };
 const LEVEL = { shaky: '#c4893b', learned: color('learned'), solid: color('right') };
 const map = new MapView(document.querySelector('#stage canvas'));
 map.setColors(COLORS);

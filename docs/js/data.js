@@ -26,7 +26,8 @@ export const topics = [];
 export const topic = (id) => topics.find((t) => t.id === id);
 
 export async function load() {
-  places = await keep('data/places.json');
+  const [p, extras] = await Promise.all([keep('data/places.json'), keep('data/extras.json')]);
+  places = p;
   const states = {};
   const add = (t) => {
     t.items = t.groups.flatMap((g) => g.items);
@@ -46,7 +47,7 @@ export async function load() {
     const s = topic(`st-${c}`);
     add({ id: `sc-${c}`, kind: 'state', en, de, one: ['State capital', c === 'DE' ? 'Landeshauptstadt' : 'Hauptstadt'], part: 'more', location: s.id, capital: true, groups: s.groups, things: states[c] });
   }
-  for (const x of places.extras ?? []) add({ ...x, part: 'more' });
+  for (const x of extras) add({ ...x, part: 'more' });
 }
 
 export const thing = (t, item) => t.things[item];
@@ -73,7 +74,7 @@ export function flag(id, cls = '') {
 
 // ---- typed answers
 
-const DROP = new Set(['the', 'of', 'and', 'der', 'die', 'das', 'und', 'canton', 'kanton', 'state', 'bundesstaat', 'sea', 'ocean']);
+const DROP = new Set(['the', 'of', 'and', 'der', 'die', 'das', 'und', 'canton', 'kanton', 'state', 'bundesstaat', 'sea', 'ocean', 'lake', 'river', 'island', 'islands', 'inseln', 'peninsula', 'halbinsel', 'mountains', 'desert']);
 const SAME = { st: 'saint', sankt: 'saint' };
 const fold = (s, keepAll) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[øœ]/g, 'o').replace(/æ/g, 'ae').replace(/ł/g, 'l').replace(/đ/g, 'd').replace(/ı/g, 'i')
   .replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter((w) => w && (keepAll || !DROP.has(w))).map((w) => SAME[w] ?? w).join('');
