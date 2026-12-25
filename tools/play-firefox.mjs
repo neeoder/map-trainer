@@ -1,54 +1,9 @@
 // Runs the test robot (play-test.js) in Firefox or a browser built on it, without a window and with an empty profile of its own.
 // Before that it uses the map with real mouse, touch and key events: the robot itself only sends scripted ones.
 // Usage, while tools/serve.mjs runs: node tools/play-firefox.mjs <path to the browser> [width] [height] [de|en]
-import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { browser, wait } from './firefox.mjs';
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const PREFS = {
-  'app.update.enabled': false, 'app.update.auto': false, 'app.update.background.enabled': false, 'app.update.service.enabled': false, 'browser.shell.checkDefaultBrowser': false,
-  'datareporting.policy.dataSubmissionEnabled': false, 'datareporting.healthreport.uploadEnabled': false, 'toolkit.telemetry.enabled': false, 'app.normandy.enabled': false,
-  'browser.startup.homepage_override.mstone': 'ignore', 'browser.aboutwelcome.enabled': false, 'zen.welcome-screen.seen': true, 'browser.startup.page': 0, 'extensions.update.enabled': false,
-  'extensions.getAddons.cache.enabled': false, 'network.captive-portal-service.enabled': false, 'network.connectivity-service.enabled': false, 'signon.rememberSignons': false, 'browser.safebrowsing.update.enabled': false,
-};
-
-async function browser(exe, profile, port, { offline = false } = {}, work) {
-  fs.mkdirSync(profile, { recursive: true });
-  const prefs = { ...PREFS, ...(offline ? { 'network.proxy.type': 1, 'network.proxy.http': '127.0.0.1', 'network.proxy.http_port': 9, 'network.proxy.ssl': '127.0.0.1', 'network.proxy.ssl_port': 9, 'network.proxy.no_proxies_on': '' } : { 'network.proxy.type': 0 }) };
-  fs.writeFileSync(`${profile}/user.js`, Object.entries(prefs).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
-  const child = spawn(exe, ['--headless', '--no-remote', '--new-instance', '--profile', profile, `--remote-debugging-port=${port}`, 'about:blank'], { stdio: 'ignore' });
-  let ws;
-  for (let i = 0; i < 60 && !ws; i++) { await wait(400); ws = await new Promise((r) => { const s = new WebSocket(`ws://127.0.0.1:${port}/session`); s.onopen = () => r(s); s.onerror = () => r(null); }); }
-  if (!ws) { child.kill(); throw new Error('no connection to the browser'); }
-  const waiting = new Map(); let n = 0;
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && waiting.has(m.id)) { const [ok, no] = waiting.get(m.id); waiting.delete(m.id); if (m.type === 'error') no(new Error(`${m.error}: ${m.message}`)); else ok(m.result); } };
-  const send = (method, params = {}) => new Promise((ok, no) => { waiting.set(++n, [ok, no]); ws.send(JSON.stringify({ id: n, method, params })); });
-  try {
-    const { capabilities: c } = await send('session.new', { capabilities: {} });
-    const context = (await send('browsingContext.getTree')).contexts[0].context;
-    const page = {
-      act: (...actions) => send('input.performActions', { context, actions }),
-      about: `${c.browserName} ${c.browserVersion}`,
-      size: (width, height) => send('browsingContext.setViewport', { context, viewport: { width, height } }),
-      open: (url) => send('browsingContext.navigate', { context, url, wait: 'complete' }),
-      reload: () => send('browsingContext.reload', { context, wait: 'complete' }),
-      shot: async (file) => fs.writeFileSync(file, Buffer.from((await send('browsingContext.captureScreenshot', { context })).data, 'base64')),
-      run: async (body) => {
-        const r = await send('script.evaluate', { expression: `(async () => { ${body} })()`, target: { context }, awaitPromise: true });
-        return r.type === 'success' ? r.result.value : `ERROR ${r.exceptionDetails.text}`;
-      },
-    };
-    return await work(page);
-  } finally {
-    await Promise.race([send('browser.close').catch(() => {}), wait(3000)]);
-    await Promise.race([new Promise((r) => (child.exitCode === null ? child.once('exit', r) : r())), wait(6000)]);
-    if (child.exitCode === null) child.kill();
-  }
-}
-
-const point = (id, pointerType, steps) => ({ type: 'pointer', id, parameters: { pointerType }, actions: steps.map(([type, x, y]) => (type === 'move' ? { type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration: 60 } : { type: type === 'down' ? 'pointerDown' : 'pointerUp', button: 0 })) });
+const point = (id, pointerType, steps) => ({ type: 'pointer', id, parameters: { pointerType }, actions: steps.map(([type, x, y]) => (type === 'wait' ? { type: 'pause', duration: 200 } : type === 'move' ? { type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration: 60 } : { type: type === 'down' ? 'pointerDown' : 'pointerUp', button: 0 })) });
 const press = (text) => ({ type: 'key', id: 'keys', actions: [...text].flatMap((c) => [{ type: 'keyDown', value: c }, { type: 'keyUp', value: c }]) });
 
 /** The things a finger, a mouse and a keyboard do. */
@@ -56,7 +11,7 @@ async function realInput(p) {
   let failed = 0;
   const check = (ok, text) => { if (!ok) failed++; console.log(`  ${ok ? 'ok    ' : 'FAILED'} ${text}`); };
   const js = async (body) => JSON.parse(await p.run(`const wait = (ms) => new Promise((r) => setTimeout(r, ms)), q = trainer.quiz, map = trainer.map; ${body}`));
-  const ask = (item, form) => js(`if (q && !q.closed) q.finish(true); await wait(200); location.hash = '#topic/place'; await wait(400); document.getElementById('p-form').value = '${form}'; document.querySelector('[data-do=practice]').click(); await wait(400); const n = trainer.quiz; n.engine.wait.set('place:${item}', -9); n.engine.last = null; await n.next(); await wait(500); return JSON.stringify(n.map.toScreen(...n.map.anchor('${item}')));`);
+  const ask = (item, form, topic = 'place') => js(`if (q && !q.closed) q.finish(true); await wait(200); location.hash = '#topic/${topic}'; await wait(400); document.getElementById('p-form').value = '${form}'; document.querySelector('[data-do=practice]').click(); await wait(400); const n = trainer.quiz; n.engine.wait.set('${topic}:${item}', -9); n.engine.last = null; await n.next(); await wait(500); return JSON.stringify(n.map.toScreen(...(n.map.view.labels['c:${item}'] ?? n.map.anchor('${item}'))));`);
   const state = () => js(`return JSON.stringify({ phase: q.phase, item: q.q?.item, x: map.cam.x, y: map.cam.y, k: map.cam.k });`);
   for (const kind of ['mouse', 'touch']) {
     let [x, y] = await ask('FR', 'tap'), was = await state(), now;
@@ -67,6 +22,28 @@ async function realInput(p) {
     [x, y] = await ask('FR', 'tap'); await p.act(point('one', kind, [['move', x, y], ['down'], ['up']])); await wait(150); check((await state()).phase === 'right', `${kind}: a tap on the right place counts`);
     [x, y] = await ask('FR', 'tap'); const [a, b] = await js(`return JSON.stringify(map.toScreen(...map.anchor('ES')));`); await p.act(point('one', kind, [['move', a, b], ['down'], ['up']])); await wait(300); check((await state()).phase === 'wrong', `${kind}: a tap on another place is a miss`);
   }
+  for (const kind of ['mouse', 'touch']) { // the globe
+    await js('trainer.store.globe = { cont: true, other: false }; map.turned = null; return "1";');
+    await js("if (q && !q.closed) q.finish(true); location.hash = '#map/place/europe'; await wait(300); return '1';"); // so that it starts at the same place each time
+    await ask('SA', 'tap', 'cont'); const [mx, my, k] = await js('const f = map.free(); return JSON.stringify([f.x + f.w / 2, f.y + f.h / 2, map.cam.k]);'), d = Math.round(k * 0.4);
+    const under = await js(`const G = await import('/js/globe.js'); return JSON.stringify(G.toPlace(map, ${mx}, ${my}));`);
+    await p.act(point('one', kind, [['move', mx, my], ['down'], ['move', mx + d / 2, my], ['move', mx + d, my - 20], ['wait'], ['up']])); await wait(300);
+    const [sx, sy] = await js(`return JSON.stringify(map.toScreen(${under}));`), quiet = await state(); await wait(200);
+    check(Math.hypot(sx - mx - d, sy - my + 20) < 12 && quiet.phase === 'ask', `${kind}: the globe follows the finger (${Math.round(Math.hypot(sx - mx - d, sy - my + 20))} px off)`);
+    check((await state()).x === quiet.x, `${kind}: it stays where it was let go`);
+    await p.act(point('one', kind, [['move', mx, my], ['down'], ['move', mx + d / 3, my], ['move', mx + (d * 2) / 3, my], ['up']])); const a = await state(); await wait(150); const b = await state();
+    check(Math.abs(b.x - a.x) > 0.5, `${kind}: a flick keeps it turning (${Math.abs(b.x - a.x).toFixed(1)}° more)`);
+    await wait(2500);
+    await ask('SA', 'tap', 'cont'); let at = await js("return JSON.stringify(map.toScreen(...map.view.labels['c:SA']));");
+    if (at[2] < 0.3) { await p.act(point('one', kind, [['move', mx - d, my], ['down'], ['move', mx, my], ['move', mx + d, my], ['wait'], ['up']])); await wait(200); at = await js("return JSON.stringify(map.toScreen(...map.view.labels['c:SA']));"); }
+    await p.act(point('one', kind, [['move', at[0], at[1]], ['down'], ['up']])); await wait(150); check((await state()).phase === 'right', `${kind}: a tap on the right continent counts`);
+    await ask('OC', 'tap', 'cont'); at = await js("return JSON.stringify(map.toScreen(...map.view.labels['c:SA']));");
+    await p.act(point('one', kind, [['move', at[0], at[1]], ['down'], ['up']])); await wait(1200);
+    check((await state()).phase === 'wrong' && (await js("return JSON.stringify(map.toScreen(...map.view.labels['c:OC']));"))[2] > 0.9, `${kind}: after a miss the globe turns to the right continent`);
+    await ask('SA', 'tap', 'cont'); const button = await js("const b = document.querySelector('.ask [data-do=globe]').getBoundingClientRect(); return JSON.stringify([b.x + b.width / 2, b.y + b.height / 2]);");
+    await p.act(point('one', kind, [['move', ...button], ['down'], ['up']])); await wait(600);
+    check(await js("return JSON.stringify(q.phase === 'ask' && q.q.item === 'SA' && map.view.id === 'world');"), `${kind}: the button changes to the flat map, the question stays`);
+  }
   await ask('HU', 'name'); await p.act(press('ungarn\uE007')); await wait(200); check((await state()).phase === 'right', 'typing a name and Enter counts');
   await wait(900); await p.act(press('xyz\uE007')); await wait(300); check((await state()).phase === 'wrong', 'a wrong name is a miss');
   await p.act(press('\uE007')); await wait(500); check((await state()).phase === 'ask', 'Enter goes on');
@@ -76,12 +53,12 @@ async function realInput(p) {
 
 const [, , exe, width = 412, height = 915, lang = 'de'] = process.argv;
 if (!exe) { console.log('Usage: node tools/play-firefox.mjs <path to the browser> [width] [height] [de|en]'); process.exit(1); }
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'map-trainer-firefox-'));
-await browser(exe, profile, 9000 + Math.floor(Math.random() * 900), {}, async (p) => {
+await browser(exe, async (p) => {
   await p.size(+width, +height); await p.open('http://localhost:8796/'); await wait(1200);
   const run = (js) => p.run(`window.P ??= await import('/tools/play-test.js'); P.wipe(); trainer.map.resize(); const r = await ${js}; return JSON.stringify([r, P.problems.splice(0)]);`);
   console.log(p.about, `${width} x ${height}, ${lang}`);
   console.log(`real input: ${await realInput(p)} failed`);
   console.log('questions:', await run(`P.everything('${lang}')`));
+  console.log('on the globe:', await run(`P.everything('${lang}', { globe: true, only: trainer.topics.filter((t) => ['country', 'set', 'terr'].includes(t.kind)).map((t) => t.id) })`));
   console.log('pages:', await run(`P.pages('${lang}', {})`));
 });

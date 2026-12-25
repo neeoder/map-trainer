@@ -57,11 +57,13 @@ fs.writeFileSync(DOCS + 'manifest.webmanifest', JSON.stringify({
 
 // ---- licence notes of what the site contains
 
+const stateFlags = JSON.parse(fs.readFileSync(at('sources/state-flags/list.json'), 'utf8')).sort((a, b) => (a.id < b.id ? -1 : 1));
 const license = (p) => fs.readFileSync(at(`node_modules/${p}`), 'utf8').trim();
 fs.writeFileSync(DOCS + 'licenses.txt', `Map Trainer uses the work of others:
 
 Borders, places, seas, rivers and mountains: Natural Earth (naturalearthdata.com), public domain.
-Flags: flag-icons, github.com/lipis/flag-icons
+Flags of the countries: flag-icons, github.com/lipis/flag-icons
+Flags of the German and US states: Wikimedia Commons, listed at the end
 Font: Geist, github.com/vercel/geist-font
 
 
@@ -73,6 +75,13 @@ ${license('flag-icons/LICENSE')}
 ======== Geist ========
 
 ${license('@fontsource-variable/geist/LICENSE')}
+
+
+======== Flags of the German and US states ========
+
+From Wikimedia Commons. The detailed ones were turned into smaller pictures.
+
+${stateFlags.map((x) => `${x.id}  ${x.licence}  ${x.page}`).join('\n')}
 `);
 
 // ---- offline list: a new version number whenever any file has changed

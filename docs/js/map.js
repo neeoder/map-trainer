@@ -1,6 +1,8 @@
 // Draws one map view on a canvas: drag, pinch, wheel zoom, tap.
 // Map coordinates are the integers from data/map-*.json. The camera is { x, y, k }: the map point
-// in the middle of the free area and the number of screen pixels per map unit.
+// in the middle of the free area and the number of screen pixels per map unit. The view "globe" has its own
+// coordinates and its own drawing, see globe.js.
+import * as globe from './globe.js';
 
 const TINY = 13; // countries smaller than this on screen get a ring that is easy to hit
 const TOUCH = 21; // how far from the middle of such a ring a tap still counts
@@ -71,10 +73,12 @@ export class MapView {
 
   setView(view) {
     if (this.view?.id === view.id) return false;
-    this.view = view;
-    this.shapes = (view.ready ??= prepare(view.shapes));
+    if (this.view?.globe) this.turned = { x: this.cam.x, y: this.cam.y }; // where the globe is when it comes back
+    if (!this.view?.globe !== !view.globe) { cancelAnimationFrame(this.anim); this.spinning = false; this.cam = view.globe ? { x: 12, y: 20, ...this.turned, k: 200, ox: 0, oy: 0 } : { x: 5000, y: 3500, k: 0.05 }; this.fresh = true; }
+    this.view = view; this.picture = null;
+    this.shapes = view.globe ? (view.ready ??= globe.prepare(view)).shapes : (view.ready ??= prepare(view.shapes));
     this.halves = new Set(this.shapes.filter((s) => s.part !== s.id).flatMap((s) => [s.id, s.part]));
-    this.lakes = (view.lakesReady ??= prepare((view.lakes ?? []).length ? [{ id: 'lake', r: view.lakes }] : []));
+    this.lakes = view.globe ? [] : (view.lakesReady ??= prepare((view.lakes ?? []).length ? [{ id: 'lake', r: view.lakes }] : []));
     this.sphere = view.sphere ? (view.sphereReady ??= new Path2D(outline(view.sphere))) : null;
     this.clearMarks();
     this.layer = null; this.dots = null;
@@ -92,32 +96,48 @@ export class MapView {
     const mid = () => { const f = this.free(); return [f.x + f.w / 2, f.y + f.h / 2]; }, a = mid();
     this.inset = { top: 0, right: 0, bottom: 0, left: 0, ...next };
     const b = mid();
+    if (this.view?.globe) { this.cam.ox += a[0] - b[0]; this.cam.oy += a[1] - b[1]; return; }
     this.cam.x += (b[0] - a[0]) / this.cam.k; this.cam.y += (b[1] - a[1]) / this.cam.k;
   }
 
   target(frame, pad = 14) {
+    if (this.view?.globe) return globe.target(this, frame, pad);
     const f = this.free();
     const k = Math.min((f.w - 2 * pad) / (frame[2] - frame[0]), (f.h - 2 * pad) / (frame[3] - frame[1]));
     return { x: (frame[0] + frame[2]) / 2, y: (frame[1] + frame[3]) / 2, k: Math.min(k, this.maxK()) };
   }
 
-  minK() { if (!this.view) return 0.01; const f = this.free(); return Math.min(f.w / this.view.w, f.h / this.view.h) * 0.85; }
-  maxK() { return Math.max(2.2, this.minK() * 30); }
+  minK() { if (!this.view) return 0.01; if (this.view.globe) return globe.whole(this) * 0.8; const f = this.free(); return Math.min(f.w / this.view.w, f.h / this.view.h) * 0.85; }
+  maxK() { return this.view?.globe ? 9000 : Math.max(2.2, this.minK() * 30); }
 
-  fit(frame, ms = 380) { document.body.classList.remove('moved'); this.lastFrame = frame; if (this.w) this.fly(this.target(frame), ms); }
+  fit(frame, ms = 380) { document.body.classList.remove('moved'); this.lastFrame = frame; if (this.w) this.fly(this.target(frame), this.fresh ? 0 : ms); this.fresh = false; }
+
+  /** How far two places are apart, times `k` in pixels. */
+  apart(a, b) { return this.view.globe ? globe.apart(a, b) : Math.hypot(a[0] - b[0], a[1] - b[1]); }
+  /** Whether a place lies in a part of the map. */
+  holds(f, p) { return this.view.globe ? globe.holds(f, p) : p[0] > f[0] && p[0] < f[2] && p[1] > f[1] && p[1] < f[3]; }
+
+  /** Brings a place into sight if it isn't: behind a panel, at the edge, or on the far side of the globe. */
+  bring(p, ms = 300) {
+    const [x, y, facing = 1] = this.toScreen(...p), f = this.free();
+    if (facing > 0.4 && x > f.x + 24 && x < f.x + f.w - 24 && y > f.y + 20 && y < f.y + f.h - 20) return;
+    const all = this.view.globe && this.cam.k < 1.3 * Math.min(this.w, this.h) / 2; // the whole globe stays whole beside the panel
+    this.fly({ ...this.cam, x: p[0], y: p[1], ...(this.view.globe && { ox: 0, oy: 0 }), ...(all && { k: Math.min(this.cam.k, globe.whole(this)) }) }, ms);
+  }
 
   fly(to, ms) {
-    cancelAnimationFrame(this.anim);
-    const from = { ...this.cam };
-    const still = Math.abs(Math.log(to.k / from.k)) < 0.01 && Math.hypot(to.x - from.x, to.y - from.y) * to.k < 2;
+    cancelAnimationFrame(this.anim); this.spinning = false; this.flight = 0;
+    const from = { ...this.cam }, turn = this.view?.globe && globe.between(this, from, to);
+    const still = Math.abs(Math.log(to.k / from.k)) < 0.01 && (turn ? turn.way * to.k + Math.hypot(to.ox - from.ox, to.oy - from.oy) : Math.hypot(to.x - from.x, to.y - from.y) * to.k) < 2;
     if (still || ms <= 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) { this.cam = { ...to }; this.draw(); return; }
+    if (turn) { this.flight = ms * 0.5 * turn.way; ms += this.flight; } // half around the globe takes longer than to the next country
     const t0 = performance.now();
     const step = (now) => {
       const t = Math.min(1, (now - t0) / ms), e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
       const k = Math.exp(Math.log(from.k) + (Math.log(to.k) - Math.log(from.k)) * e);
       // move so that zooming and panning end together
       const m = Math.abs(to.k - from.k) < 1e-9 ? e : (1 / from.k - 1 / k) / (1 / from.k - 1 / to.k);
-      this.cam = { k, x: from.x + (to.x - from.x) * m, y: from.y + (to.y - from.y) * m };
+      this.cam = turn ? turn.at(e) : { k, x: from.x + (to.x - from.x) * m, y: from.y + (to.y - from.y) * m };
       this.going = now; this.render();
       if (t < 1) this.anim = requestAnimationFrame(step); else { this.cam = { ...to }; this.going = 0; this.draw(); }
     };
@@ -128,10 +148,12 @@ export class MapView {
     if (!this.view) return;
     const c = this.cam, v = this.view;
     c.k = Math.max(this.minK(), Math.min(this.maxK(), c.k));
+    if (v.globe) return;
     c.x = Math.max(0, Math.min(v.w, c.x)); c.y = Math.max(0, Math.min(v.h, c.y));
   }
 
   zoom(factor, sx, sy) {
+    if (this.view?.globe) { globe.zoom(this, factor, sx === undefined ? undefined : [sx, sy]); return this.draw(); }
     const f = this.free();
     const px = sx ?? f.x + f.w / 2, py = sy ?? f.y + f.h / 2;
     const [mx, my] = this.toMap(px, py);
@@ -140,7 +162,8 @@ export class MapView {
     this.cam.x += mx - nx; this.cam.y += my - ny; this.clamp(); this.draw();
   }
 
-  toScreen(x, y) { const f = this.free(); return [f.x + f.w / 2 + (x - this.cam.x) * this.cam.k, f.y + f.h / 2 + (y - this.cam.y) * this.cam.k]; }
+  /** On the globe with a third value: how much the place faces the viewer, below 0 on the far side. */
+  toScreen(x, y) { if (this.view?.globe) return globe.toScreen(this, [x, y]); const f = this.free(); return [f.x + f.w / 2 + (x - this.cam.x) * this.cam.k, f.y + f.h / 2 + (y - this.cam.y) * this.cam.k]; }
   toMap(sx, sy) { const f = this.free(); return [this.cam.x + (sx - f.x - f.w / 2) / this.cam.k, this.cam.y + (sy - f.y - f.h / 2) / this.cam.k]; }
 
   // ---- input
@@ -153,7 +176,8 @@ export class MapView {
       c.setPointerCapture(e.pointerId);
       cancelAnimationFrame(this.anim);
       this.pointers.set(e.pointerId, at(e));
-      this.tap = this.pointers.size === 1 ? { p: at(e), t: performance.now(), far: false } : null;
+      this.tap = this.pointers.size === 1 && !this.spinning ? { p: at(e), t: performance.now(), far: false } : null; // a tap on the spinning globe only stops it
+      this.spinning = false; this.trail = [];
     });
     c.addEventListener('pointermove', (e) => {
       if (!this.pointers.has(e.pointerId)) { this.hover?.(at(e)); return; }
@@ -162,7 +186,8 @@ export class MapView {
       const now = [...this.pointers.values()];
       if (this.tap && Math.hypot(now[0][0] - this.tap.p[0], now[0][1] - this.tap.p[1]) > 9) this.tap.far = true;
       if (now.length === 1 && this.tap && !this.tap.far) return;
-      if (now.length === 1) { this.cam.x -= (now[0][0] - before[0][0]) / this.cam.k; this.cam.y -= (now[0][1] - before[0][1]) / this.cam.k; }
+      if (this.view?.globe) this.turn(before, now);
+      else if (now.length === 1) { this.cam.x -= (now[0][0] - before[0][0]) / this.cam.k; this.cam.y -= (now[0][1] - before[0][1]) / this.cam.k; }
       else if (now.length === 2) {
         const mid = (p) => [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2], len = (p) => Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]);
         const a = mid(before), b = mid(now), [mx, my] = this.toMap(...a);
@@ -177,52 +202,89 @@ export class MapView {
       if (!this.pointers.delete(e.pointerId)) return;
       const t = this.tap;
       if (e.type === 'pointerup' && t && !t.far && this.pointers.size === 0 && performance.now() - t.t < 900) this.onTap(t.p[0], t.p[1], e.pointerType);
-      if (this.pointers.size === 0) this.tap = null;
+      if (this.pointers.size === 0) { if (this.view?.globe && !(t && !t.far)) this.spin(); this.tap = null; }
     };
     c.addEventListener('pointerup', up);
     c.addEventListener('pointercancel', up);
-    c.addEventListener('wheel', (e) => { e.preventDefault(); cancelAnimationFrame(this.anim); this.touched(); this.zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0016)), ...at(e)); }, { passive: false });
+    c.addEventListener('wheel', (e) => { e.preventDefault(); cancelAnimationFrame(this.anim); this.spinning = false; this.zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0016)), ...at(e)); this.touched(); }, { passive: false });
   }
 
-  touched() { this.canvas.parentElement.parentElement.classList.add('moved'); const n = performance.now(); if (this.lastTouch && n - this.lastTouch < 400) this.moved += n - this.lastTouch; this.lastTouch = this.going = n; this.byHand = true; this.onMove(); }
+  /** One finger turns the globe, two also enlarge it. */
+  turn(before, now) {
+    if (now.length === 1) globe.drag(this, before[0], now[0]);
+    else if (now.length === 2) {
+      const mid = (p) => [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2], len = (p) => Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]);
+      globe.zoom(this, len(now) / Math.max(1, len(before)), mid(before), mid(now));
+    }
+    const t = performance.now();
+    this.trail = now.length === 1 ? [...(this.trail ?? []).filter((p) => t - p.t < 90), { t, x: this.cam.x, y: this.cam.y }] : [];
+  }
+
+  /** After a flick the globe goes on turning and slows down. */
+  spin() {
+    const a = this.trail?.[0], b = this.trail?.at(-1), now = performance.now();
+    if (!a || b.t - a.t < 15 || now - b.t > 60 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let last = now, x = globe.wrap(b.x - a.x) / (b.t - a.t), y = (b.y - a.y) / (b.t - a.t); // degrees per ms
+    const most = 0.4 / Math.max(Math.abs(x), 0.4); x *= most;
+    const speed = () => Math.hypot(x * Math.cos((this.cam.y * Math.PI) / 180), y) * (Math.PI / 180) * this.cam.k * 1000; // pixels per second
+    if (speed() < 60) return;
+    const step = (t) => {
+      const ms = Math.min(50, Math.max(0, t - last)); last = t;
+      this.cam.x = globe.wrap(this.cam.x + x * ms); this.cam.y = Math.max(-90, Math.min(90, this.cam.y + y * ms));
+      const slow = Math.exp(-ms / 320); x *= slow; y *= slow;
+      this.touched(); this.spinning = speed() > 40; this.render();
+      if (speed() > 6) this.anim = requestAnimationFrame(step); else { this.spinning = false; this.going = 0; this.draw(); }
+    };
+    this.spinning = true;
+    this.anim = requestAnimationFrame(step);
+  }
+
+  touched() {
+    const same = this.view?.globe && this.lastFrame?.[0] === null && this.cam.k < globe.whole(this) * 1.15; // only turned: nothing to go back to
+    document.body.classList.toggle('moved', !same);
+    const n = performance.now(); if (this.lastTouch && n - this.lastTouch < 400) this.moved += n - this.lastTouch; this.lastTouch = this.going = n; this.byHand = true; this.onMove();
+  }
 
   // ---- what is where
 
   isTiny(s) { return !s.ctx && s.closed && Math.sqrt(s.area) * this.cam.k < TINY; }
-  anchor(id) { return this.view.labels[id] ?? this.view.dots?.[id] ?? (() => { const s = this.shapes.find((q) => q.id === id); return s ? [(s.box[0] + s.box[2]) / 2, (s.box[1] + s.box[3]) / 2] : null; })(); }
-  rings() { return this.quiet ? [] : this.shapes.filter((s) => (!this.asked || this.asked.has(s.id)) && this.isTiny(s)); }
+  anchor(id) { return this.view.labels[id] ?? this.view.dots?.[id] ?? (() => { const s = this.shapes.find((q) => q.id === id); if (this.view.globe) return s?.rings.length ? globe.midOf(s) : null; return s ? [(s.box[0] + s.box[2]) / 2, (s.box[1] + s.box[3]) / 2] : null; })(); }
+  /** On the whole globe of a phone they would only cover everything. */
+  rings() { return this.quiet || (this.view.globe && this.cam.k < Math.min(270, 1.2 * globe.whole(this))) ? [] : this.shapes.filter((s) => (!this.asked || this.asked.has(s.id)) && this.isTiny(s)); }
 
   /** Which place is at this screen position? `wanted` gets the benefit of the doubt close to a border. */
   hit(sx, sy, wanted) {
-    const [x, y] = this.toMap(sx, sy), k = this.cam.k;
+    const round = this.view.globe, [x, y] = round ? [sx, sy] : this.toMap(sx, sy), k = round ? 1 : this.cam.k;
     if (this.layer) return this.hitLayer(x, y, k, wanted);
+    if (round && !globe.onDisc(this, sx, sy)) return null;
+    // from the globe everything is taken as it lies on the screen
+    const shapes = round ? globe.spread(this) : this.shapes, anchor = (id) => { const a = this.anchor(id); if (!a || !round) return a; const p = this.toScreen(...a); return p[2] > 0 ? p : null; };
     // the wanted place gets every tap that can be meant for it, also where rings and borders overlap
-    const w = wanted && this.shapes.find((s) => s.id === wanted);
+    const w = wanted && shapes.find((s) => s.id === wanted);
     if (w && contains(w, x, y)) return wanted;
     let ring = null;
     for (const s of this.rings()) {
-      const a = this.anchor(s.id); if (!a) continue;
+      const a = anchor(s.id); if (!a) continue;
       const d = Math.hypot(a[0] - x, a[1] - y) * k;
       if (d <= TOUCH && (!ring || d < ring.d)) ring = { id: s.id, d };
     }
-    const own = w && this.isTiny(w) && this.anchor(wanted), off = own ? Math.hypot(own[0] - x, own[1] - y) * k : 99;
+    const own = w && this.isTiny(w) && anchor(wanted), off = own ? Math.hypot(own[0] - x, own[1] - y) * k : 99;
     if (off <= 9 && off <= (ring?.d ?? 9) + 4) return wanted;
     let inside = null;
-    for (let i = this.shapes.length - 1; i >= 0 && !inside; i--) { const s = this.shapes[i]; if (contains(s, x, y)) inside = s; }
+    for (let i = shapes.length - 1; i >= 0 && !inside; i--) { const s = shapes[i]; if (contains(s, x, y)) inside = s; }
     if (ring && (ring.d < 11 || !inside || this.isTiny(inside))) return ring.id;
-    const far = inside ? Math.min(7, this.spare(inside)) : 7;
-    if (wanted && inside?.id !== wanted) for (const s of this.shapes) if (s.id === wanted && nearest(s, x, y, far / k) * k < far) return wanted;
+    const far = inside ? Math.min(7, this.spare(inside, k, anchor(inside.id))) : 7;
+    if (wanted && inside?.id !== wanted) for (const s of shapes) if (s.id === wanted && nearest(s, x, y, far / k) * k < far) return wanted;
     if (inside) return this.byPart ? inside.part : inside.id;
     let best = null;
-    for (const s of this.shapes) { if (s.ctx) continue; const d = nearest(s, x, y, 16 / k) * k; if (d < 16 && (!best || d < best.d)) best = { id: this.byPart ? s.part : s.id, d }; }
+    for (const s of shapes) { if (s.ctx) continue; const d = nearest(s, x, y, 16 / k) * k; if (d < 16 && (!best || d < best.d)) best = { id: this.byPart ? s.part : s.id, d }; }
     return best?.id ?? ring?.id ?? null;
   }
 
   /** So many pixels along the inside of a border may still be meant for the neighbour: at most half the way to the middle. */
-  spare(s) {
-    const a = this.layer ? null : this.anchor(s.id);
-    s.depth ??= border(s, ...(a && contains(s, ...a) ? a : middle(s)));
-    return (s.depth * this.cam.k) / 2;
+  spare(s, k, a) {
+    s.depth ??= border(s, ...(a && contains(s, a[0], a[1]) ? a : middle(s)));
+    return (s.depth * k) / 2;
   }
 
   hitLayer(x, y, k, wanted) {
@@ -233,7 +295,7 @@ export class MapView {
     const small = (s) => Math.sqrt(s.area) * k < 30, w = wanted && L.shapes.find((s) => s.id === wanted);
     let b = null;
     for (const s of L.shapes) if (contains(s, x, y)) { if (s === w) return wanted; if (!b || s.area < b.area) b = s; }
-    if (w) { const far = b ? Math.min(8, this.spare(b)) : small(w) ? 18 : 12; if (nearest(w, x, y, far / k) * k < far) return wanted; }
+    if (w) { const far = b ? Math.min(8, this.spare(b, k)) : small(w) ? 18 : 12; if (nearest(w, x, y, far / k) * k < far) return wanted; }
     if (b) return b.id;
     for (const s of L.shapes) if (small(s)) { const d = nearest(s, x, y, 18 / k) * k; if (d < 18 && (!b || d < b.d)) b = { id: s.id, d }; }
     return b?.id ?? null;
@@ -316,12 +378,12 @@ export class MapView {
   render() {
     if (!this.view || !this.w) return;
     const { g, cam, colors: c, dpr } = this;
-    this.scene();
+    if (this.view.globe) globe.draw(this); else this.scene();
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.lineJoin = 'round';
     for (const s of this.rings()) {
       const a = this.anchor(s.id); if (!a) continue;
-      const [x, y] = this.toScreen(...a), p = this.paint.get(s.id);
+      const [x, y, facing = 1] = this.toScreen(...a), p = this.paint.get(s.id); if (facing < 0.05) continue;
       g.beginPath(); g.arc(x, y, p ? 10 : 8, 0, 7); g.fillStyle = p ? p.fill : c.ringFill; g.globalAlpha = p ? 0.45 : 1; g.fill(); g.globalAlpha = 1;
       g.strokeStyle = p?.fill ?? c.ring; g.lineWidth = p ? 2.5 : 1.4; g.stroke();
     }
@@ -333,10 +395,10 @@ export class MapView {
     const dots = this.layer?.type === 'dots' ? this.layer.items : this.dots;
     if (dots) for (const d of dots) {
       const p = this.paint.get(d.id);
-      const [x, y] = this.toScreen(d.x, d.y); if (x < -9 || y < -9 || x > this.w + 9 || y > this.h + 9) continue;
+      const [x, y, facing = 1] = this.toScreen(d.x, d.y); if (facing < 0.05 || x < -9 || y < -9 || x > this.w + 9 || y > this.h + 9) continue;
       g.beginPath(); g.arc(x, y, p ? 7.5 : 4.5, 0, 7); g.fillStyle = p?.fill ?? c.dot; g.fill(); g.strokeStyle = c.border; g.lineWidth = 1.2; g.stroke();
     }
-    for (const m of this.marks) { const [x, y] = this.toScreen(m.x, m.y); g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fillStyle = m.color; g.fill(); g.strokeStyle = c.border; g.lineWidth = 2; g.stroke(); }
+    for (const m of this.marks) { const [x, y, facing = 1] = this.toScreen(m.x, m.y); if (facing < 0.05) continue; g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fillStyle = m.color; g.fill(); g.strokeStyle = c.border; g.lineWidth = 2; g.stroke(); }
     if (this.pulse) this.glow();
     this.placed = [];
     for (const l of this.labels) this.label(l);
@@ -349,10 +411,11 @@ export class MapView {
     g.strokeStyle = c.right; g.globalAlpha = 0.25 + 0.5 * t;
     if (s.length && (s.length > 1 || this.layer || !this.isTiny(s[0]))) {
       const f = this.free();
-      g.setTransform(dpr * cam.k, 0, 0, dpr * cam.k, dpr * (f.x + f.w / 2 - cam.x * cam.k), dpr * (f.y + f.h / 2 - cam.y * cam.k));
+      if (this.view.globe) { globe.trace(this, g, s); g.lineWidth = 4 + 5 * t; g.stroke(); }
+      else { g.setTransform(dpr * cam.k, 0, 0, dpr * cam.k, dpr * (f.x + f.w / 2 - cam.x * cam.k), dpr * (f.y + f.h / 2 - cam.y * cam.k));
       g.lineWidth = (4 + 5 * t) / cam.k; for (const q of s) g.stroke(q.path);
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    } else if (a) { const [x, y] = this.toScreen(...a); g.lineWidth = 3; g.beginPath(); g.arc(x, y, 13 + 6 * t, 0, 7); g.stroke(); }
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); }
+    } else if (a && !(this.toScreen(...a)[2] < 0.05)) { const [x, y] = this.toScreen(...a); g.lineWidth = 3; g.beginPath(); g.arc(x, y, 13 + 6 * t, 0, 7); g.stroke(); }
     g.globalAlpha = 1;
     if (!still) this.draw();
   }
@@ -372,7 +435,8 @@ export class MapView {
 
   /** Above the place, below it, or moved sideways, wherever no other label is. `soft`: left out if there is no room. */
   label({ x, y, text, color, big, soft }) {
-    const { g, colors: c } = this, [sx, sy] = this.toScreen(x, y), f = this.free();
+    const { g, colors: c } = this, [sx, sy, facing = 1] = this.toScreen(x, y), f = this.free();
+    if (facing < 0.05) return;
     g.font = `600 ${big ? 16 : 14}px Geist, system-ui, sans-serif`;
     const w = g.measureText(text).width + 18, h = big ? 30 : 26;
     const gap = big && this.pulse ? 23 : 13; // stays clear of the breathing ring around tiny places

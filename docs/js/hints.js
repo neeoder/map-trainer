@@ -54,6 +54,25 @@ const FLAGS = {
   'BE DE': ["Belgium's stripes stand, Germany's lie.", 'Die Streifen von Belgien stehen, die von Deutschland liegen.'],
   'BG HU': ['Hungary is red, white, green. Bulgaria is white, green, red.', 'Ungarn ist rot, weiß, grün. Bulgarien ist weiß, grün, rot.'],
   'KE SS': ['South Sudan has a blue triangle with a star, Kenya a shield with spears.', 'Der Südsudan hat ein blaues Dreieck mit Stern, Kenia ein Schild mit Speeren.'],
+  'DE-HE DE-TH': ['Hesse has red on top, Thuringia white.', 'Hessen hat oben Rot, Thüringen oben Weiß.'],
+  'DE-BW DE-ST': ['Baden-Württemberg has black on top. Saxony-Anhalt has yellow on top, and a shield.', 'Baden-Württemberg hat oben Schwarz. Sachsen-Anhalt hat oben Gelb und dazu ein Wappen.'],
+  'DE-BB DE-HE': ['Brandenburg has a red eagle in the middle, Hesse is plain.', 'Brandenburg hat einen roten Adler in der Mitte, Hessen nichts.'],
+  'DE-NI DE-RP': ['Lower Saxony: a white horse in the middle. Rhineland-Palatinate: a crowned shield in the corner.', 'Niedersachsen: weißes Pferd in der Mitte. Rheinland-Pfalz: Wappen mit Krone in der Ecke.'],
+  'DE-NI DE-SL': ['Lower Saxony has a white horse, Saarland a shield with four fields.', 'Niedersachsen hat ein weißes Pferd, das Saarland ein Wappen mit vier Feldern.'],
+  'DE-RP DE-SL': ['Rhineland-Palatinate has its shield in the corner, with a crown. Saarland has it in the middle.', 'Rheinland-Pfalz hat das Wappen in der Ecke, mit Krone. Das Saarland hat es in der Mitte.'],
+  'DE-MV DE-SH': ['Mecklenburg-Western Pomerania has a thin yellow stripe in the middle, Schleswig-Holstein has none.', 'Mecklenburg-Vorpommern hat einen schmalen gelben Streifen in der Mitte, Schleswig-Holstein keinen.'],
+  'DE-NW DE-SH': ['North Rhine-Westphalia has green on top, Schleswig-Holstein blue.', 'Nordrhein-Westfalen hat oben Grün, Schleswig-Holstein Blau.'],
+  'US-AL US-FL': ['Florida has a round seal on the red X, Alabama is plain.', 'Florida hat ein rundes Siegel auf dem roten X, Alabama nichts.'],
+  'US-NC US-TX': ['North Carolina has red on top and the letters N and C beside the star. Texas has white on top.', 'North Carolina hat oben Rot und neben dem Stern die Buchstaben N und C. Texas hat oben Weiß.'],
+};
+
+/** The US states with a seal on blue, and what to look for. Any two of them count as look-alikes. */
+const SEALS = {
+  'US-CT': ['three grapevines', 'drei Weinreben'], 'US-ID': ['round seal, below it a red ribbon with the name', 'rundes Siegel, darunter ein rotes Band mit dem Namen'], 'US-KS': ['a sunflower above the seal', 'eine Sonnenblume über dem Siegel'],
+  'US-KY': ['two men shaking hands', 'zwei Männer geben sich die Hand'], 'US-ME': ['a moose below a pine tree', 'ein Elch unter einer Kiefer'], 'US-MI': ['two animals with antlers hold the shield', 'zwei Tiere mit Geweih halten das Schild'], 'US-MT': ['the big name above mountains', 'groß der Name über Bergen'],
+  'US-ND': ['an eagle with spread wings', 'ein Adler mit ausgebreiteten Flügeln'], 'US-NE': ['only a seal in gold and silver', 'nur ein Siegel in Gold und Silber'], 'US-NH': ['a ship in the seal', 'ein Schiff im Siegel'], 'US-NY': ['two women beside the shield', 'zwei Frauen neben dem Schild'],
+  'US-OR': ['"State of Oregon" and 1859 in gold', '„State of Oregon“ und 1859 in Gold'], 'US-PA': ['two black horses', 'zwei schwarze Pferde'], 'US-SD': ['the seal is a golden sun', 'das Siegel ist eine goldene Sonne'], 'US-VA': ['a woman stands on a defeated man', 'eine Frau steht auf einem besiegten Mann'],
+  'US-VT': ['a tall pine and a cow', 'eine große Kiefer und eine Kuh'], 'US-WI': ['the name and 1848 in white', 'der Name und 1848 in Weiß'],
 };
 
 const PLACES = {
@@ -96,8 +115,9 @@ const CAPITALS = {
 };
 
 const pair = (a, b) => [a, b].sort().join(' ');
-const tableFor = (t) => (t.id === 'flag' ? FLAGS : t.capital ? CAPITALS : PLACES);
-export const known = (t, a, b) => tableFor(t)?.[pair(a, b)];
+const tableFor = (t) => (t.flag ? FLAGS : t.capital ? CAPITALS : PLACES);
+const seals = (t, a, b) => ['en', 'de'].map((l, i) => [a, b].map((x) => `${t.things[x][l]}: ${SEALS[x][i]}.`).join(' '));
+export const known = (t, a, b) => tableFor(t)[pair(a, b)] ?? (t.flag && SEALS[a] && SEALS[b] ? seals(t, a, b) : undefined);
 
 // Names as they stand after "of" / "von", where that needs an article
 const AFTER = {
@@ -114,7 +134,7 @@ const DIRECTIONS = [['east', 'östlich'], ['south-east', 'südöstlich'], ['sout
 export function difference(t, a, b, at, both) {
   const de = ui.lang === 'de' ? 1 : 0, k = known(t, a, b);
   if (k) return k[de];
-  if (t.id === 'flag' || t.capital) return '';
+  if (t.flag || t.capital) return '';
   const p = at(a), q = at(b);
   if (!p || !q || a === 'beringsea' || b === 'beringsea') return ''; // the edge of the map cuts this sea in two: no direction would be right
   const n = (Math.round(Math.atan2(p[1] - q[1], p[0] - q[0]) / (Math.PI / 4)) + 8) % 8, d = DIRECTIONS[n][de];

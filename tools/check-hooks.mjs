@@ -41,7 +41,7 @@ let checked = 0, odd = 0, without = 0;
 for (const [key, both] of Object.entries(hooks)) {
   const cut = key.indexOf(':'), topic = key.slice(0, cut), item = key.slice(cut + 1);
   const mine = topic === 'cap' ? `cap:${item}` : ['place', 'terr'].includes(topic) || topic.startsWith('st-') ? item : key;
-  if (topic === 'flag' || topic.startsWith('sc-')) { without++; continue; }
+  if (topic === 'flag' || topic.startsWith('sc-') || topic.startsWith('fl-')) { without++; continue; }
   /** Compares in every map that shows both; one map where it fits is enough. */
   const fits = (ids, test) => { let seen = false; for (const id of ids) for (const v of Object.values(views)) { const a = v.get(mine), b = v.get(id); if (!a || !b || id === mine) continue; seen = true; if (test(a, b, v)) return true; } return seen ? false : null; };
   for (const text of both) {

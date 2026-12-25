@@ -182,7 +182,7 @@ export class Sitting {
         delete this.pairs[pk];
         res.mixup = { topic: q.topic, a: q.item, b: given };
         s.stats.mixups.push(pk);
-        const one = (item, other) => ({ key: `${q.topic.id}:${item}`, other, tries: 0, form: q.topic.id === 'flag' ? 'pick' : q.form });
+        const one = (item, other) => ({ key: `${q.topic.id}:${item}`, other, tries: 0, form: q.topic.flag ? 'pick' : q.form });
         const pair = [one(q.item, given), one(given, q.item)];
         s.drill = this.random() < 0.5 ? [pair[0], pair[1], pair[0]] : [pair[1], pair[0], pair[1]];
       }

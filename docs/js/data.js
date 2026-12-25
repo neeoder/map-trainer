@@ -18,7 +18,7 @@ const CONTINENTS = {
   AN: { en: 'Antarctica', de: 'Antarktis', alt: ['Antarktika'] },
 };
 export const VIEWS = [
-  ['world', 'World', 'Welt'], ['europe', 'Europe', 'Europa'], ['asia', 'Asia', 'Asien'], ['africa', 'Africa', 'Afrika'],
+  ['globe', 'Globe', 'Globus'], ['world', 'World', 'Welt'], ['europe', 'Europe', 'Europa'], ['asia', 'Asia', 'Asien'], ['africa', 'Africa', 'Afrika'],
   ['namerica', 'North America', 'Nordamerika'], ['samerica', 'South America', 'Südamerika'], ['oceania', 'Oceania', 'Ozeanien'],
   ['DE', 'Germany', 'Deutschland'], ['AT', 'Austria', 'Österreich'], ['CH', 'Switzerland', 'Schweiz'], ['US', 'USA', 'USA'], ['CA', 'Canada', 'Kanada'],
   ['MX', 'Mexico', 'Mexiko'], ['BR', 'Brazil', 'Brasilien'], ['AU', 'Australia', 'Australien'], ['IN', 'India', 'Indien'],
@@ -41,7 +41,7 @@ export async function load() {
   add({ id: 'cont', kind: 'cont', en: 'Continents', de: 'Kontinente', one: ['Continent', 'Kontinent'], groups: [{ id: 'all', view: 'world', en: 'World', de: 'Welt', items: Object.keys(CONTINENTS) }], things: CONTINENTS });
   add({ id: 'place', kind: 'country', en: 'Countries', de: 'Länder', one: ['Country', 'Land'], groups: g, things: places.countries });
   add({ id: 'cap', kind: 'country', en: 'Capitals', de: 'Hauptstädte', one: ['Capital', 'Hauptstadt'], groups: g, things: places.countries, location: 'place', fact: true, capital: true });
-  add({ id: 'flag', kind: 'country', en: 'Flags', de: 'Flaggen', one: ['Flag', 'Flagge'], groups: g, things: places.countries, location: 'place' });
+  add({ id: 'flag', kind: 'country', en: 'Flags', de: 'Flaggen', one: ['Flag', 'Flagge'], groups: g, things: places.countries, location: 'place', flag: 'flags' });
   for (const [c, s] of Object.entries(places.states)) {
     states[c] = Object.fromEntries(s.items.map((i) => [i.id, i]));
     add({ id: `st-${c}`, kind: 'state', en: s.kind[0], de: s.kind[1], one: [s.kind[2][0].toUpperCase() + s.kind[2].slice(1), s.kind[3]], part: 'states', groups: (s.groups ?? [{ id: 'all', en: s.kind[0], de: s.kind[1], items: s.items.filter((i) => !i.skip).map((i) => i.id) }]).map((x) => ({ ...x, view: c })), things: states[c] });
@@ -50,6 +50,7 @@ export async function load() {
     const s = topic(`st-${c}`);
     add({ id: `sc-${c}`, kind: 'state', en, de, one: ['State capital', c === 'DE' ? 'Landeshauptstadt' : 'Hauptstadt'], part: 'more', location: s.id, fact: true, capital: true, groups: s.groups, things: states[c] });
   }
+  for (const [c, en, de] of [['DE', 'German state flags', 'Flaggen der Bundesländer'], ['US', 'US state flags', 'Flaggen der US-Bundesstaaten']]) add({ id: `fl-${c}`, kind: 'state', en, de, one: ['Flag', 'Flagge'], part: 'more', location: `st-${c}`, flag: `flags-${c}`, groups: topic(`st-${c}`).groups, things: states[c] });
   for (const x of extras) add({ ...x, part: 'more' });
   factTopics(about, p).forEach(add);
 }
@@ -76,10 +77,13 @@ export const hookOf = (t, item) => { const h = hooks[`${t.id}:${item}`]; return 
 // ---- flags
 
 const urls = new Map();
-let flagData = null;
-export const loadFlags = async () => { flagData ??= await keep('data/flags.json'); };
+const flagData = {}, flagFiles = new Set();
+/** `file`: "flags" for the countries, "flags-DE" and "flags-US" for the states. */
+export const loadFlags = async (file = 'flags') => { if (flagFiles.has(file)) return; Object.assign(flagData, await keep(`data/${file}.json`)); flagFiles.add(file); };
 export function flag(id, cls = '') {
-  if (!flagData?.[id]) return '';
+  if (!flagData[id]) return '';
+  const own = Array.isArray(flagData[id]) && flagData[id]; // the states: [width / height, SVG or finished address of a picture]
+  if (!urls.has(id) && own) urls.set(id, { url: own[1].startsWith('data:') ? own[1] : URL.createObjectURL(new Blob([own[1]], { type: 'image/svg+xml' })), ratio: own[0] });
   if (!urls.has(id)) {
     const svg = /^<svg[^>]*>/.exec(flagData[id])[0], [, w, h] = / width="([\d.]+)" height="([\d.]+)"/.exec(svg) ?? /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
     urls.set(id, { url: URL.createObjectURL(new Blob([flagData[id]], { type: 'image/svg+xml' })), ratio: (w / h).toFixed(3) });

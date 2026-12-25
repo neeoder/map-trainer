@@ -12,10 +12,13 @@ performance.now = () => perf() + skew; Date.now = () => date() + skew;
 window.matchMedia = (q) => (q.includes('reduced-motion') ? { matches: true } : media(q)); // no camera flights, so that everything can be checked at once
 Element.prototype.setPointerCapture = () => {};
 export const later = (ms) => { skew += ms; };
+let lines = 0; // how many lines about directions were compared on the globe
 
 const { store, save, reset } = await import('/js/store.js');
+const { apart } = await import('/js/globe.js');
 const { answerOf, name, thing, ui, pairText } = await import('/js/data.js');
-const { anchorOf, partsOf, beside } = await import('/js/quiz.js');
+const { anchorOf, partsOf, beside, onGlobe } = await import('/js/quiz.js');
+const { difference, known } = await import('/js/hints.js');
 export const problems = [];
 const errors = []; addEventListener('error', (e) => errors.push(e.message)); addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
 let where = '';
@@ -26,6 +29,17 @@ function tap(p) {
   const o = { bubbles: true, clientX: p[0], clientY: p[1], pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0 }, c = document.elementFromPoint(p[0], p[1]) ?? document.body;
   if (c !== $('#stage canvas')) bad(`a tap on the map lands on "${c.className || c.tagName}" (${trainer.quiz?.phase ?? 'no question'})`);
   c.dispatchEvent(new PointerEvent('pointerdown', o)); c.dispatchEvent(new PointerEvent('pointerup', o));
+}
+/** Turns the globe with one finger until a place is in sight, the way a person looks for it. */
+function turnTo(p) {
+  const { map } = trainer, c = $('#stage canvas'), send = (type, [x, y]) => c.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0 }));
+  for (let n = 0; n < 12; n++) {
+    const [, , facing] = map.toScreen(...p); if (facing > 0.6) return true;
+    const f = map.free(), mid = [f.x + f.w / 2, f.y + f.h / 2], far = Math.min(f.w, f.h) * 0.35, left = ((p[0] - map.cam.x + 540) % 360) - 180, up = p[1] - map.cam.y, l = Math.hypot(left, up), was = apart([map.cam.x, map.cam.y], p);
+    send('pointerdown', mid); for (let i = 1; i <= 6; i++) send('pointermove', [mid[0] - ((left / l) * far * i) / 6, mid[1] + ((up / l) * far * i) / 6]); send('pointerup', mid);
+    if (Math.abs(left) > 20 && apart([map.cam.x, map.cam.y], p) > was + 0.01) bad('dragging turns the globe the wrong way');
+  }
+  return bad('the globe cannot be turned to the place');
 }
 const press = (sel) => { const b = $(sel); if (!b) return bad(`no button ${sel}`); b.click(); return true; };
 const key = (e, k) => e.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
@@ -53,7 +67,7 @@ export function look() {
   while (errors.length) bad(`error: ${errors.shift()}`);
 }
 const free = () => { if (beside()) return { left: $('.quiz').getBoundingClientRect().right, top: 0, bottom: innerHeight }; const a = ($('.quiz .ask') ?? $('.quiz .bar')).getBoundingClientRect().bottom, f = $('.quiz .foot').getBoundingClientRect(); return { left: 0, top: a, bottom: f.height ? f.top : innerHeight }; };
-const sight = (p, slack = 0) => { const f = free(); return p && p[0] >= f.left - slack && p[0] <= innerWidth + slack && p[1] >= f.top - slack && p[1] <= f.bottom + slack; };
+const sight = (p, slack = 0) => { const f = free(); return p && (p[2] ?? 1) > 0.05 && p[0] >= f.left - slack && p[0] <= innerWidth + slack && p[1] >= f.top - slack && p[1] <= f.bottom + slack; };
 
 /** Answers the question on the screen with real taps, clicks and keys. Returns what came of it. */
 export function answer(right) {
@@ -61,6 +75,8 @@ export function answer(right) {
   look();
   if (quiz.phase === 'mixup') { press('[data-do=go]'); return 'mixup'; }
   if (q.form === 'tap') {
+    if (t.kind === 'cont' && onGlobe(t)) turnTo(anchorOf(map, t, q.item));
+    if (!!map.view.globe !== onGlobe(t)) bad('the wrong kind of map');
     if (!sight(at())) bad('the place is not in sight');
     if (right) tap(t.kind === 'set' ? map.toScreen(...map.anchor(t.things[q.item].set[0])) : at()); // the middle of a region may lie outside of it
     else {
@@ -94,6 +110,12 @@ function solution(right) {
   const text = $('#ui').innerText;
   if (!text.includes(name(thing(t, q.item)))) bad(`the name is missing after a ${quiz.phase} answer`);
   if (!right && !text.includes(pairText(t, q.item).replace(/ +/g, ' '))) bad('the solution is missing in the panel');
+  const { given } = quiz;
+  if (!right && given && t.things[given] && map.view.globe && !known(t, q.item, given)) { // "X lies north of Y": do the latitudes agree?
+    const line = difference(t, q.item, given, (i) => quiz.spot(i)), up = anchorOf(map, t, q.item)[1] - anchorOf(map, t, given)[1];
+    if (line) lines++;
+    if ((up < 0 ? / (nördlich|nordöstlich|nordwestlich)[ .]| north(-east|-west)?( of|\.)/ : / (südlich|südöstlich|südwestlich)[ .]| south(-east|-west)?( of|\.)/).test(line)) bad(`wrong direction: ${line}`);
+  }
   const a = anchorOf(map, t, q.item);
   if (!right && a && !sight(map.toScreen(...a), 12)) bad(`the solution is behind the panel (${q.form})`);
 }
@@ -108,12 +130,13 @@ const start = async (id, form, items) => { // practice, but with a fixed list of
   await quiz.next();
 };
 
-export async function everything(lang, { only = null, naming = 'type' } = {}) {
-  Object.assign(store, { lang, naming, voice: false }); ui.lang = lang; save();
+/** `globe`: also the countries on the globe. The continents are there anyway. */
+export async function everything(lang, { only = null, naming = 'type', globe = false } = {}) {
+  Object.assign(store, { lang, naming, voice: false, globe: { cont: true, other: globe } }); ui.lang = lang; save();
   const t0 = perf(); let n = 0; const inside = [];
   for (const t of trainer.topics) {
     if (only && !only.includes(t.id)) continue;
-    for (const form of t.only ? [t.only] : t.id === 'flag' ? ['tap', 'name', 'pick'] : ['tap', 'name']) {
+    for (const form of t.only ? [t.only] : t.flag ? ['tap', 'name', 'pick'] : ['tap', 'name']) {
       for (const right of form === 'tap' ? [false] : form === 'pick' ? [false] : [true, false]) {
         await start(t.id, form, t.items);
         while (trainer.quiz && !trainer.quiz.closed) {
@@ -128,12 +151,12 @@ export async function everything(lang, { only = null, naming = 'type' } = {}) {
       }
     }
   }
-  return { questions: n, seconds: Math.round((perf() - t0) / 1000), inside, problems: problems.length };
+  return { questions: n, seconds: Math.round((perf() - t0) / 1000), inside, lines, problems: problems.length };
 }
 
 /** One sitting, started on the first page. `skill`: chance that a new fact is known; it rises with every question about it. */
-export async function learn({ minutes = 30, skill = 0.3, lang = 'de', naming = 'type', think = 3500, topic = null, slip = 0.1, grow = 0.28 } = {}) {
-  Object.assign(store, { lang, naming, minutes, voice: false }); ui.lang = lang; save();
+export async function learn({ minutes = 30, skill = 0.3, lang = 'de', naming = 'type', think = 3500, topic = null, slip = 0.1, grow = 0.28, globe = store.globe } = {}) {
+  Object.assign(store, { lang, naming, minutes, voice: false, globe }); ui.lang = lang; save();
   location.hash = topic ? `#topic/${topic}` : '#'; await wait(150); where = `${lang} first page`; look();
   press('.start'); await wait(60);
   const seen = new Map(), t0 = perf(), forms = {}; let n = 0, slips = 0, mixups = 0, parked = 0;
@@ -186,11 +209,12 @@ export async function pages(lang, { topics = trainer.topics } = {}) {
     for (const v of views.length ? views : [null]) {
       if (v) await open(`#map/${t.id}/${v}`, 130);
       look();
-      const f = map.free(), b = map.view.frames.all, [x0, y0] = map.toScreen(b[0], b[1]), [x1, y1] = map.toScreen(b[2], b[3]);
+      const f = map.free(), b = map.view.frames.all, { k, ox, oy } = map.cam, mid = [f.x + f.w / 2 + ox, f.y + f.h / 2 + oy];
+      const [[x0, y0], [x1, y1]] = map.view.globe ? [[mid[0] - k, mid[1] - k], [mid[0] + k, mid[1] + k]] : [map.toScreen(b[0], b[1]), map.toScreen(b[2], b[3])];
       if (Math.max((x1 - x0) / f.w, (y1 - y0) / f.h) < 0.8) bad('the section fills only a small part of the map');
       if (Math.abs((x0 + x1) / 2 - f.x - f.w / 2) > f.w * 0.08 || Math.abs((y0 + y1) / 2 - f.y - f.h / 2) > f.h * 0.08) bad('the section is not in the middle');
       const st = (t.kind === 'country' && topics.find((x) => x.id === `st-${v}`)) || t;
-      const spot = (i) => (st.kind === 'set' ? map.anchor(st.things[i].set[0]) : anchorOf(map, st, i)), inside = ([x, y]) => x > f.x + 6 && x < f.x + f.w - 6 && y > f.y + 6 && y < f.y + f.h - 6;
+      const spot = (i) => (st.kind === 'set' ? map.anchor(st.things[i].set[0]) : anchorOf(map, st, i)), inside = ([x, y, facing = 1]) => facing > 0.3 && x > f.x + 6 && x < f.x + f.w - 6 && y > f.y + 6 && y < f.y + f.h - 6;
       const seen = st.items.filter((i) => { const a = spot(i); return a && inside(map.toScreen(...a)) && map.hit(...map.toScreen(...a)); });
       for (const i of new Set(seen.length ? [seen[0], seen[seen.length >> 1], seen.at(-1)] : [])) {
         if ($('#card h2, #card .flagrow, #card .sol')) { // close the card of the place before: tap the sea
@@ -200,9 +224,9 @@ export async function pages(lang, { topics = trainer.topics } = {}) {
         }
         const a = spot(i); if (!inside(map.toScreen(...a)) || document.elementFromPoint(...map.toScreen(...a)) !== $('#stage canvas')) { hidden++; continue; }
         tap(map.toScreen(...a)); await wait(20); taps++;
-        const [x, y] = map.toScreen(...a), g = map.free();
+        const [x, y, facing = 1] = map.toScreen(...a), g = map.free();
         if (!$('#card b, #card strong, #card h2, #card .name') && !$('#card').innerText.trim()) bad(`${i}: no card`);
-        if (x < g.x || x > g.x + g.w || y < g.y || y > g.y + g.h) bad(`${i}: the place is behind the card`);
+        if (facing < 0.05 || x < g.x || x > g.x + g.w || y < g.y || y > g.y + g.h) bad(`${i}: the place is behind the card`);
         look();
       }
     }

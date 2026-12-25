@@ -4,6 +4,7 @@ import { difference, known } from './hints.js';
 import { store, save } from './store.js';
 import { total, bar, countTime, countAnswer, uncount } from './count.js';
 import { prepare, middle } from './map.js';
+import { WHOLE, around, centre, outlineOf, wrap, mix } from './globe.js';
 import { speak, hush, canSpeak } from './voice.js';
 
 const DIRECT = 650; // ms until the next question follows a right answer
@@ -13,7 +14,8 @@ export const typing = () => (store.naming === 'auto' ? !touch() : store.naming =
 const ICON = {
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>', ok: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>', minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>', frame: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>',
-  back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>', say: '<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9.2a4 4 0 0 1 0 5.6M18 6.5a8 8 0 0 1 0 11"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>', globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c-5 5-5 12 0 17M12 3.5c5 5 5 12 0 17"/></svg>', flat: '<svg viewBox="0 0 24 24"><path d="M3.5 6.5l5.7-2 5.6 2 5.7-2v13l-5.7 2-5.6-2-5.7 2zM9.2 4.5v13M14.8 6.5v13"/></svg>',
+  say: '<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9.2a4 4 0 0 1 0 5.6M18 6.5a8 8 0 0 1 0 11"/></svg>',
 };
 export const icon = (n) => ICON[n].replace('<svg', '<svg class="ico" aria-hidden="true"');
 
@@ -30,7 +32,12 @@ export function covered(root, map, bottom) {
   return { top: (at('.ask') ?? at('.bar')).bottom + 4, bottom: bottom ?? map.h - at('.foot').top + 8, left: 0, right: 0 };
 }
 
-/** Puts the map of a topic's group on the screen. */
+/** What can be asked on the globe as well: continents, and everything about countries. Each of the two remembers its own choice. */
+export const globeKey = (t) => (t.kind === 'cont' ? 'cont' : ['country', 'set', 'terr'].includes(t.kind) ? 'other' : null);
+export const onGlobe = (t) => !!store.globe[globeKey(t)];
+const viewButton = (t) => { const now = onGlobe(t), text = now ? tr('Flat map', 'Flache Karte') : tr('Globe', 'Globus'); return globeKey(t) ? `<button class="round view" data-do="globe" aria-label="${text}" title="${text}">${icon(now ? 'flat' : 'globe')}</button>` : ''; };
+
+/** Puts the map of a topic's group on the screen. The view "globe" has everything on it. */
 export async function showMap(map, topic, group) {
   const v = await loadView(group.view);
   map.setView(v);
@@ -56,7 +63,7 @@ export function partsOf(map, topic, item) {
 
 export function anchorOf(map, topic, item) {
   if (topic.kind === 'cont') return map.view.labels[`c:${item}`];
-  if (topic.kind === 'set') { const l = partsOf(map, topic, item).map((i) => map.anchor(i)).filter(Boolean); return l.length ? [l.reduce((a, p) => a + p[0], 0) / l.length, l.reduce((a, p) => a + p[1], 0) / l.length] : null; }
+  if (topic.kind === 'set') { const l = partsOf(map, topic, item).map((i) => map.anchor(i)).filter(Boolean); return l.length ? map.view.globe ? centre(l) : [l.reduce((a, p) => a + p[0], 0) / l.length, l.reduce((a, p) => a + p[1], 0) / l.length] : null; }
   if (map.layer?.type === 'dots') { const d = map.layer.items.find((i) => i.id === item); return d && [d.x, d.y]; }
   if (map.layer) { const s = map.layer.shapes.find((i) => i.id === item); return s && middle(s); }
   return map.anchor(item);
@@ -86,43 +93,78 @@ export class Quiz {
     this.last = now;
     const q = this.engine.next();
     if (!q) return this.finish();
-    const { map } = this, group = q.topic.group.get(q.item);
+    const { map } = this;
     Object.assign(this, { q, phase: 'load', typed: '', given: null, result: null, said: null, options: null, on: null, typo: false, country: null, heard: false });
-    if (q.topic.id === 'flag') await loadFlags();
-    const v = await showMap(map, q.topic, group);
-    if (this.closed) return;
+    if (q.topic.flag) await loadFlags(q.topic.flag);
+    if (!(await this.prepare())) return;
+    if (q.form === 'pick' || q.form === 'choose') this.options = this.choices(q);
+    if (q.form === 'multi') { this.options = q.topic.choices(q.item); this.on = new Set(); }
+    this.phase = 'ask';
+    this.render();
+    this.show();
+    this.root.querySelector('input')?.focus({ preventScroll: true });
+    this.t0 = performance.now() + (map.flight ?? 0); this.away = 0; map.moved = 0; this.firstKey = 0;
+  }
+
+  /** Loads the map or the globe for the question and marks what is asked. */
+  async prepare() {
+    const { q, map } = this, v = await showMap(map, q.topic, onGlobe(q.topic) ? { view: 'globe' } : q.topic.group.get(q.item));
+    if (this.closed || this.q !== q) return false;
     this.view = v;
     map.pulse = null; map.clearMarks();
     if (q.topic.only && q.topic.id !== 'nb') map.asked = new Set([q.item]); // the other tiny countries need no ring then
-    if (q.form === 'pick' || q.form === 'choose') this.options = this.choices(q);
-    if (q.form === 'multi') { this.options = q.topic.choices(q.item); this.on = new Set(); }
-    if (q.form !== 'tap' && q.topic.id !== 'flag') this.colour(q.item, map.colors.accent, true);
-    this.phase = 'ask';
-    this.render();
-    map.setInset(covered(this.root, map, q.form === 'multi' ? undefined : q.form === 'tap' ? 70 : 132));
-    map.fit(this.frame(v, group, q));
-    this.root.querySelector('input')?.focus({ preventScroll: true });
-    this.t0 = performance.now(); this.away = 0; map.moved = 0; this.firstKey = 0;
+    if (q.form !== 'tap' && !q.topic.flag) this.colour(q.item, map.colors.accent, true);
+    return true;
   }
 
-  /** The group's part of the map; for later questions wider, as long as the places stay large enough and far enough apart. */
+  /** Moves the part of the map that belongs to the question into the space that is free. */
+  show() {
+    const { q, map } = this;
+    map.setInset(covered(this.root, map, q.form === 'multi' ? undefined : q.form === 'tap' ? 70 : 132));
+    map.fit(this.frame(this.view, q.topic.group.get(q.item), q));
+  }
+
+  /** Changes between the flat map and the globe, in the middle of a question if need be. */
+  async change() {
+    const { map, phase, q } = this, key = globeKey(q.topic);
+    if (this.changing || phase === 'load' || !key) return;
+    this.changing = true; const from = performance.now();
+    store.globe[key] = !store.globe[key]; save();
+    const ready = await this.prepare().finally(() => { this.changing = false; });
+    if (!ready || this.phase !== phase) return;
+    if (phase === 'mixup') return this.contrast();
+    this.render(); this.show();
+    this.away += performance.now() - from; // no thinking time
+    if (phase === 'wrong') { map.setInset(covered(this.root, map)); const a = anchorOf(map, q.topic, q.item); if (a) map.bring(a, 0); }
+    this.root.querySelector('[data-do=globe]')?.focus({ preventScroll: true });
+  }
+
+  /** The group's part of the map; for later questions wider, as long as the places stay large enough and far enough apart.
+      A continent has to be found on the whole globe: it doesn't turn by itself, that would give the answer away. */
   frame(v, group, q) {
-    if (q.topic.id === 'nb') return this.around(q.item, q.topic.set(q.item));
-    const { map } = this, t = q.topic, all = v.frames.all, tight = group.frame ?? v.frames[group.id] ?? all, test = q.phase === 'test';
+    const { map } = this, t = q.topic, test = q.phase === 'test';
+    if (v.globe && t.kind === 'cont') return q.form === 'tap' ? WHOLE : [...anchorOf(map, t, q.item), 1, 1];
+    if (t.id === 'nb') return this.around(q.item, t.set(q.item));
+    const all = v.globe ? v.frames[group.view] : v.frames.all, tight = v.globe ? (v.frames[t.kind === 'country' ? group.id : `${t.id}/${group.id}`] ??= around(this.outline(group.items))) : group.frame ?? v.frames[group.id] ?? all;
     if (group.frame && !test) return tight;
     const middle = (i) => anchorOf(map, t, i), at = middle(q.item);
-    const gap = at ? Math.min(...t.items.filter((i) => i !== q.item).map(middle).filter(Boolean).map((p) => Math.hypot(p[0] - at[0], p[1] - at[1]))) : 1e9;
+    const gap = at ? Math.min(...t.items.filter((i) => i !== q.item).map(middle).filter(Boolean).map((p) => map.apart(p, at))) : 1e9;
     const sizes = group.items.map((i) => Math.sqrt(map.shapes.find((s) => s.id === i)?.area ?? 1e9)).sort((x, y) => x - y), size = sizes[sizes.length >> 1];
     for (let w = test || q.phase === 'recheck' ? 1 : q.phase === 'open' && q.right ? 0.4 : 0; w > 0; w -= 0.15) {
-      const f = tight.map((x, i) => x + (all[i] - x) * w), { k } = map.target(f);
-      if (k * size >= 17 && k * gap >= 17 && (!at || (at[0] > f[0] && at[0] < f[2] && at[1] > f[1] && at[1] < f[3]))) return f;
+      const f = v.globe ? mix(tight, all, w) : tight.map((x, i) => x + (all[i] - x) * w), { k } = map.target(f);
+      if (k * size >= 17 && k * gap >= 17 && (!at || map.holds(f, at))) return f;
     }
     return tight;
   }
 
+  /** The outlines and the middles of some places on the globe. */
+  outline(items) { const { map, q: { topic: t } } = this; return items.flatMap((i) => [anchorOf(map, t, i), ...outlineOf(map, partsOf(map, t, i))]).filter(Boolean); }
+
   /** A country and the middles of its neighbours. */
   around(item, others) {
-    const { map } = this, b = map.shapes.filter((s) => s.id === item).reduce((a, s) => [Math.min(a[0], s.box[0]), Math.min(a[1], s.box[1]), Math.max(a[2], s.box[2]), Math.max(a[3], s.box[3])], [1e9, 1e9, -1e9, -1e9]);
+    const { map } = this;
+    if (map.view.globe) return around([...this.outline([item]), ...others.map((i) => map.anchor(i)).filter(Boolean)], 0.09);
+    const b = map.shapes.filter((s) => s.id === item).reduce((a, s) => [Math.min(a[0], s.box[0]), Math.min(a[1], s.box[1]), Math.max(a[2], s.box[2]), Math.max(a[3], s.box[3])], [1e9, 1e9, -1e9, -1e9]);
     for (const [x, y] of others.map((i) => map.anchor(i)).filter(Boolean)) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
     const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, w = Math.max(b[2] - b[0], 1300) * 0.56, h = Math.max(b[3] - b[1], 1000) * 0.56;
     return [x - w, y - h, x + w, y + h];
@@ -134,6 +176,15 @@ export class Quiz {
     const near = q.topic.group.get(q.item).items, others = shuffle(q.topic.items.filter((i) => i !== q.item));
     const alike = q.form === 'pick' ? others.filter((i) => known(q.topic, q.item, i)).slice(0, 2) : [];
     return shuffle([...new Set([q.item, ...alike, ...others.filter((i) => near.includes(i)), ...others])].slice(0, 4));
+  }
+
+  /** Where something lies, for lines like "X lies north of Y": to the right and downwards from the wanted place. On the globe
+      nothing is said about places that are almost half a turn apart, both directions would be true. */
+  spot(item) {
+    const { map, q } = this, p = anchorOf(map, q.topic, item);
+    if (!p || !map.view.globe) return p;
+    const o = anchorOf(map, q.topic, q.item), turn = wrap(p[0] - o[0]);
+    return Math.abs(turn) > 130 ? null : [turn * Math.cos(((p[1] + o[1]) * Math.PI) / 360), -p[1]];
   }
 
   colour(item, color, line) { for (const id of partsOf(this.map, this.q.topic, item)) this.map.paint.set(id, { fill: color, line: line ? color : null }); this.map.draw(); }
@@ -183,7 +234,7 @@ export class Quiz {
       // make sure that the right place is in sight and not behind the panel
       const a = anchorOf(map, q.topic, q.item);
       map.setInset(covered(this.root, map));
-      if (a) { const [x, y] = map.toScreen(...a), f = map.free(); if (x < f.x + 24 || x > map.w - 24 || y < f.y + 20 || y > f.y + f.h - 20) map.fly({ ...map.cam, x: a[0], y: a[1] }, 300); }
+      if (a) map.bring(a);
       if (q.topic.id === 'nb') map.fit(map.lastFrame, 300);
     }
   }
@@ -245,7 +296,10 @@ export class Quiz {
     }
     this.render();
     map.setInset(covered(this.root, map));
-    if (pts.length === 2) {
+    if (pts.length === 2 && map.view.globe) {
+      const [[ax, ay], [bx, by]] = pts, far = map.apart(...pts);
+      map.fly(map.target(q.topic.kind === 'cont' ? [wrap(ax + wrap(bx - ax) / 2), (ay + by) / 2, 1, 1] : around([...pts, ...both.flatMap(([i], n) => outlineOf(map, partsOf(map, q.topic, i), pts[n], Math.max(far, 0.04)))])), 380);
+    } else if (pts.length === 2) {
       // both in full, but around each middle only as far as they are apart (Russia would need the whole map)
       const reach = Math.max(Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]), 400), f = [1e9, 1e9, -1e9, -1e9], shapes = map.layer ? map.layer.shapes ?? [] : map.shapes;
       both.forEach(([i], n) => {
@@ -273,6 +327,7 @@ export class Quiz {
   act(what, value) {
     if (what === 'quit') return this.finish(true);
     if (what === 'zoom') return value === 'fit' ? this.map.fit(this.map.lastFrame) : this.map.zoom(value === 'in' ? 1.6 : 1 / 1.6);
+    if (what === 'globe') return this.change();
     if (what === 'show') return this.phase === 'ask' && this.answer(false);
     if (what === 'check') return this.phase === 'ask' && this.submit();
     if (what === 'flip') { // no complete redraw, so that the button keeps the focus
@@ -320,7 +375,7 @@ export class Quiz {
     const { q } = this, t = q.topic, kept = this.root.querySelector('.answer input')?.value ?? '';
     this.root.innerHTML = `<div class="quiz is-${this.phase}">
       <div class="top">${this.bar()}
-      ${this.phase === 'mixup' ? '' : `<div class="ask ${t.id === 'flag' && q.form !== 'pick' ? 'withflag' : ''}">${this.question()}</div>`}</div>
+      ${this.phase === 'mixup' ? '' : `<div class="ask ${t.flag && q.form !== 'pick' ? 'withflag' : ''} ${globeKey(t) ? 'views' : ''}">${this.question()}${viewButton(t)}</div>`}</div>
       ${zoomButtons()}
       <div class="foot" aria-live="polite">${this.foot()}</div></div>`;
     const input = this.root.querySelector('.answer input');
@@ -351,9 +406,9 @@ export class Quiz {
     const head = `<div class="kind">${tr(...t.one)}${tag}</div>`;
     const tick = done ? `<span class="tick">${icon('ok')}</span>` : '';
     const line = (s) => (s ? `<div class="how">${s}</div>` : '');
-    if (t.id === 'flag') {
+    if (t.flag) {
       if (q.form === 'pick') return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(tr('Which flag is it?', 'Welche Flagge gehört dazu?'))}`;
-      const text = phase === 'ask' ? (q.form === 'tap' ? tr('Tap the country.', 'Tippe das Land an.') : tr('Whose flag is this?', 'Wessen Flagge ist das?')) : '';
+      const text = phase === 'ask' ? (q.form === 'tap' ? (t.kind === 'country' ? tr('Tap the country.', 'Tippe das Land an.') : tr('Tap the state.', `Tippe ${t.location === 'st-DE' ? 'das Bundesland' : 'den Bundesstaat'} an.`)) : tr('Whose flag is this?', 'Wessen Flagge ist das?')) : '';
       return `<div class="flagrow">${flag(q.item, 'large')}<div>${head}${text ? line(text) : `<div class="big">${esc(name(o))}${tick}</div>`}</div></div>`;
     }
     if (t.capital) {
@@ -361,7 +416,7 @@ export class Quiz {
       return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr('What is its capital?', 'Wie heißt die Hauptstadt?') : esc(name(answerOf(t, q.item))))}`;
     }
     if (t.only) return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr(...t.ask) : phase === 'right' ? esc(name(answerOf(t, q.item))) : '')}`;
-    if (q.form === 'tap' || phase !== 'ask') return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr('Tap it on the map.', 'Tippe auf die Stelle in der Karte.') : owner(t, q.item))}`;
+    if (q.form === 'tap' || phase !== 'ask') return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? (!onGlobe(t) ? tr('Tap it on the map.', 'Tippe auf die Stelle in der Karte.') : t.kind === 'cont' ? tr('Turn the globe and tap it.', 'Dreh den Globus und tippe darauf.') : tr('Tap it on the globe.', 'Tippe auf die Stelle auf dem Globus.')) : owner(t, q.item))}`;
     return `${head}<div class="big">${tr('What is this called?', 'Wie heißt das?')}</div>`;
   }
 
@@ -383,20 +438,20 @@ export class Quiz {
     if (phase === 'revealed') return `<div class="panel"><div class="solrow"><p class="sol">${esc(pair)}</p>${sayButton(this.spoken())}</div><div class="two"><button data-do="knew" data-v="0">${tr("Didn't know", 'Nicht gewusst')}</button><button class="main" data-do="knew" data-v="1">${tr('Knew it', 'Gewusst')}</button></div></div>`;
     if (phase === 'right') return result?.slow ? `<p class="pill">${tr('Right, but slow. It comes again.', 'Richtig, aber langsam. Kommt noch mal.')}</p>` : this.typo ? `<p class="pill">${tr('Right. Spelling:', 'Richtig. Schreibweise:')} <b>${esc(name(answerOf(t, q.item)))}</b></p>` : t.id === 'cap' && result?.known && o.note ? `<p class="pill">${esc(tr(...o.note))}</p>` : '';
     if (phase === 'mixup') {
-      const { a, b } = result.mixup, called = (i) => name(t.capital ? answerOf(t, i) : thing(t, i)), text = difference(t, a, b, (i) => anchorOf(this.map, t, i), true);
+      const { a, b } = result.mixup, called = (i) => name(t.capital ? answerOf(t, i) : thing(t, i)), text = difference(t, a, b, (i) => this.spot(i), true);
       const lines = text ? [text] : [a, b].filter((i) => hookOf(t, i)).map((i) => (hookOf(t, i).includes(called(i)) ? hookOf(t, i) : `${called(i)}: ${hookOf(t, i)}`));
-      const side = (i, cls) => `<div class="${cls}">${t.id === 'flag' ? flag(i, 'large') : ''}<b>${esc(called(i))}</b>${t.capital ? `<span>${esc(name(thing(t, i)))}</span>` : ''}</div>`;
+      const side = (i, cls) => `<div class="${cls}">${t.flag ? flag(i, 'large') : ''}<b>${esc(called(i))}</b>${t.capital ? `<span>${esc(name(thing(t, i)))}</span>` : ''}</div>`;
       return `<div class="panel"><p class="kind">${tr('You mix these up', 'Die beiden verwechselst du')}</p><div class="versus">${side(a, 'a')}${side(b, 'b')}</div>${lines.map((l) => `<p>${esc(l)}</p>`).join('')}<button class="main wide" data-do="go">${tr('Train them now', 'Jetzt üben')}</button></div>`;
     }
     // a miss
     const other = given && t.things[given], wrote = this.said;
     const title = other ? (t.capital && q.form !== 'tap' ? tr(`${name(answerOf(t, given))} belongs to ${name(other)}.`, `${name(answerOf(t, given))} gehört zu: ${name(other)}.`) : q.form === 'tap' ? tr(`You tapped: ${name(other)}`, `Angetippt: ${name(other)}`) : tr(`Not this one: ${name(other)}`, `Nicht das hier: ${name(other)}`))
       : given ? tr(`You tapped: ${tappedName(given)}`, `Angetippt: ${tappedName(given)}`) : wrote ? tr(`Not "${wrote}".`, `Nicht „${wrote}“.`) : '';
-    const text = other ? difference(t, q.item, given, (i) => anchorOf(this.map, t, i)) : '';
+    const text = other ? difference(t, q.item, given, (i) => this.spot(i)) : '';
     const hook = store.notes[q.key], hint = other && known(t, q.item, given) ? '' : hookOf(t, q.item), set = this.on ? t.set(q.item) : [], names = (l) => esc(l.map((i) => name(t.option(i))).join(', '));
     const extra = [...(this.on ?? [])].filter((i) => !set.includes(i)), missing = this.on?.size ? set.filter((i) => !this.on.has(i)) : [];
     return `<div class="panel miss">${title ? `<p class="no">${icon('x')}<span>${esc(title)}</span></p>` : ''}${extra.length ? `<p class="no">${icon('x')}<span>${tr('Wrong', 'Falsch')}: ${names(extra)}</span></p>` : ''}${missing.length ? `<p class="warnline">${tr('Missing', 'Fehlt')}: ${names(missing)}</p>` : ''}
-      <div class="solrow">${t.id === 'flag' && other ? `<div class="versus mini"><div class="a">${flag(q.item)}<b>${esc(pair)}</b></div><div class="b">${flag(given)}<b>${esc(name(other))}</b></div></div>` : `<p class="sol">${esc(pair)}</p>`}${sayButton(this.spoken())}</div>
+      <div class="solrow">${t.flag && other ? `<div class="versus mini"><div class="a">${flag(q.item)}<b>${esc(pair)}</b></div><div class="b">${flag(given)}<b>${esc(name(other))}</b></div></div>` : `<p class="sol">${esc(pair)}</p>`}${sayButton(this.spoken())}</div>
       ${text ? `<p>${esc(text)}</p>` : ''}${t.id === 'cap' && o.note ? `<p>${esc(tr(...o.note))}</p>` : ''}${t.hint?.(q.item) ? `<p>${esc(name(t.hint(q.item)))}</p>` : ''}${hint ? `<p>${esc(hint)}</p>` : ''}${hook && !result.parked ? `<p class="mine">${esc(hook)}</p>` : ''}
       ${result.parked ? `<p class="warnline">${tr('Five misses: this one rests until next time.', 'Fünf Fehler: Das ruht jetzt bis zum nächsten Mal.')}</p><input class="hook" data-key="${q.key}" value="${esc(hook ?? '')}" maxlength="140" placeholder="${tr('Your own memory hook, if you like', 'Eigene Eselsbrücke, wenn du magst')}">` : ''}
       <div class="two">${(given || wrote || this.on?.size) && this.mode === 'learn' && q.phase !== 'drill' ? `<button data-do="slip">${tr('That was a slip', 'Vertippt')}</button>` : ''}<button class="main" data-do="go">${tr('Next', 'Weiter')}</button></div>

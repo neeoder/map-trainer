@@ -7,7 +7,7 @@ const places = JSON.parse(fs.readFileSync(new URL('../docs/data/places.json', im
 const all = places.groups.flatMap((g) => g.items);
 const topics = [
   { id: 'cont', items: ['EU', 'AS', 'AF', 'NA', 'SA', 'OC', 'AN'] },
-  { id: 'place', items: all }, { id: 'cap', items: all, location: 'place' }, { id: 'flag', items: all, location: 'place' },
+  { id: 'place', items: all }, { id: 'cap', items: all, location: 'place' }, { id: 'flag', items: all, location: 'place', flag: 'flags' },
 ];
 const prior = Number(process.argv[2] ?? 0.25);
 let seed = 11;
@@ -99,7 +99,7 @@ console.log('minutes until everything of a topic is learned:', Object.entries(fi
 }
 // five misses park a fact, two confusions of a pair start mix-up training, near-identical flags do so at once
 {
-  const f = {}, S = new Sitting({ topics: [{ id: 'flag', items: ['TD', 'RO'] }], facts: f, minutes: 30, now: () => clock, random, twins: () => true });
+  const f = {}, S = new Sitting({ topics: [{ id: 'flag', items: ['TD', 'RO'], flag: 'flags' }], facts: f, minutes: 30, now: () => clock, random, twins: () => true });
   S.next(); const r = S.answer({ right: false, given: S.q.item === 'TD' ? 'RO' : 'TD' });
   check(!!r.mixup && S.next().phase === 'drill' && S.q.form === 'pick', 'look-alike flags are trained after one confusion');
   let parked = 0, n = 0;

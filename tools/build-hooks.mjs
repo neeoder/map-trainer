@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import { COUNTRIES, STATES } from './content/hooks.mjs';
 import { EXTRA_HINTS } from './content/hooks-extra.mjs';
+import { FLAG_HINTS } from './content/hooks-flags.mjs';
 
 const out = {}, places = JSON.parse(fs.readFileSync(new URL('../docs/data/places.json', import.meta.url)));
 let failed = 0;
@@ -26,6 +27,11 @@ for (const line of STATES.split('\n').map((l) => l.trim()).filter(Boolean)) {
   put(`st-${c}:${code}`, en, de);
   if (capEn) put(`sc-${c}:${code}`, capEn, capDe);
 }
+for (const line of FLAG_HINTS.split('\n').map((l) => l.trim()).filter(Boolean)) {
+  const [code, en, de, more] = line.split(' | '), c = code.slice(0, 2);
+  if (more || !places.states[c]?.items.some((i) => i.id === code && !i.skip)) fail(`flag ${line}`); else put(`fl-${c}:${code}`, en, de);
+}
+for (const c of ['DE', 'US']) for (const i of places.states[c].items) if (!i.skip && !out[`fl-${c}:${i.id}`]) fail(`fl-${c}:${i.id} has no hint`);
 const extras = JSON.parse(fs.readFileSync(new URL('../docs/data/extras.json', import.meta.url)));
 let topic = null;
 for (const line of EXTRA_HINTS.split('\n').map((l) => l.trim()).filter(Boolean)) {

@@ -6,7 +6,7 @@ import * as counting from './count.js';
 import { count, total, bar, percent, waiting } from './count.js';
 import { LEVELS, legend, num, when, placeLine, dayLine, hardest, mixups, statsPage, placeTable } from './stats.js';
 import { known } from './hints.js';
-import { Quiz, showMap, partsOf, anchorOf, beside, icon, esc, langSwitch, sayButton, typing } from './quiz.js';
+import { Quiz, showMap, partsOf, anchorOf, globeKey, onGlobe, beside, icon, esc, langSwitch, sayButton, typing } from './quiz.js';
 import { Fill, sectionOf } from './fill.js';
 import { store, save, reset, broken } from './store.js';
 import { movePage, moveAction, importFrom } from './move.js';
@@ -15,7 +15,7 @@ import { tomorrow, addToCalendar } from './calendar.js';
 
 const root = document.getElementById('ui');
 const css = getComputedStyle(document.documentElement), color = (n) => css.getPropertyValue(`--${n}`).trim();
-const COLORS = { space: color('bg'), sea: color('sea'), land: color('land'), context: color('context'), border: color('sea'), ring: '#8c95a8', ringFill: 'rgb(140 149 168 / .28)', river: '#6f96c4', relief: 'rgb(214 178 122 / .3)', dot: color('text'), tag: 'rgb(13 15 19 / .92)', accent: color('accent'), right: color('right'), wrong: color('wrong'), warn: color('warn'), text: color('text') };
+const COLORS = { space: color('bg'), sea: color('sea'), land: color('land'), context: color('context'), border: color('sea'), ring: '#8c95a8', ringFill: 'rgb(140 149 168 / .28)', river: '#6f96c4', relief: 'rgb(214 178 122 / .3)', grid: 'rgb(237 239 244 / .06)', rim: 'rgb(157 166 181 / .3)', dot: color('text'), tag: 'rgb(13 15 19 / .92)', accent: color('accent'), right: color('right'), wrong: color('wrong'), warn: color('warn'), text: color('text') };
 const LEVEL = { shaky: '#c4893b', learned: color('learned'), solid: color('right') };
 const map = new MapView(document.querySelector('#stage canvas'));
 map.setColors(COLORS);
@@ -78,14 +78,14 @@ function topicPage(id) {
   if (!t) return go('#');
   const c = count(t), forms = [['tap', tr('Tap the place', 'Auf der Karte antippen')], ['name', tr('Name it', 'Benennen')], ['choose', tr('Choose from four', 'Aus vier wählen')], ['mix', tr('Tap and name, mixed', 'Antippen und benennen gemischt')]];
   if (t.only) forms.length = 0;
-  if (t.id === 'flag') forms.splice(2, 0, ['pick', tr('Find the flag among four', 'Flagge unter vier finden')]);
+  if (t.flag) forms.splice(2, 0, ['pick', tr('Find the flag among four', 'Flagge unter vier finden')]);
   page(`${header(name(t), '#')}
     <section>${legend()}<div class="tiles">${Object.entries(LEVELS).map(([k, n]) => `<div><b>${c[k]}</b><span class="dim">${tr(...n)}</span></div>`).join('')}</div></section>
     <section>${minutes()}<button class="main start" data-do="learn" data-v="${t.id}">${tr('Learn only this topic', 'Nur dieses Thema lernen')}</button>
       ${c.new < t.items.length ? `<button data-do="repeat" data-v="${t.id}">${tr('Only repeat, nothing new', 'Nur wiederholen, nichts Neues')}</button>` : ''}
       <button class="switch" role="switch" aria-checked="${isOn(t)}" data-do="toggle" data-v="${t.id}">${tr('Part of Learn on the first page', 'Beim Lernen auf der Startseite dabei')}</button></section>
     <section><h2>${tr('Free practice, does not change your progress', 'Freies Üben, ändert deinen Fortschritt nicht')}</h2><div class="pick">${regionSelect(t, 'p-region')}${forms.length ? `<select id="p-form" aria-label="${tr('Kind of question', 'Art der Frage')}">${forms.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select>` : ''}<button data-do="practice" data-v="${t.id}">${tr('Practise', 'Üben')}</button></div></section>
-    ${t.only || t.id === 'flag' ? '' : `<section><h2>${tr('Fill the map: type every name you can think of', 'Karte füllen: alle Namen eintippen, die dir einfallen')}</h2><div class="pick">${regionSelect(t, 'f-region', (r) => sectionOf(t, r))}<button data-do="fill" data-v="${t.id}">${tr('Fill the map', 'Karte füllen')}</button></div></section>`}
+    ${t.only || t.flag ? '' : `<section><h2>${tr('Fill the map: type every name you can think of', 'Karte füllen: alle Namen eintippen, die dir einfallen')}</h2><div class="pick">${regionSelect(t, 'f-region', (r) => sectionOf(t, r))}<button data-do="fill" data-v="${t.id}">${tr('Fill the map', 'Karte füllen')}</button></div></section>`}
     <section><h2>${tr('Final test: every place once, without help', 'Abschlusstest: alles einmal, ohne Hilfe')}</h2><div class="pick">${regionSelect(t, 't-region')}<button data-do="test" data-v="${t.id}">${tr('Start the test', 'Test starten')}</button></div></section>
     ${t.rules ? `<section><h2>${tr('Easier to remember than every country by itself', 'Leichter zu merken als jedes Land einzeln')}</h2>${t.rules.map((r) => `<p>${esc(name(r))}</p>`).join('')}</section>` : ''}
     ${t.groups.length > 1 ? `<section><h2>${tr('Regions', 'Regionen')}</h2><div>${t.groups.map((g) => { const k = count(t, g.items); return `<div class="row"><span>${name(g)}</span><span class="num">${k.learned + k.solid} / ${g.items.length}</span>${bar(k)}</div>`; }).join('')}</div></section>` : ''}
@@ -100,16 +100,17 @@ function settings() {
   const o = (v, n) => `<option value="${v}" ${store.naming === v ? 'selected' : ''}>${n}</option>`;
   page(`${header(tr('Settings', 'Optionen'), '#')}
     <section><h2>${tr('When you have to name a place', 'Wenn du einen Ort benennen sollst')}</h2><select data-change="naming">${o('auto', tr('Type on the PC, think on the phone', 'Am PC tippen, am Handy denken'))}${o('type', tr('Always type', 'Immer tippen'))}${o('think', tr('Always think, then compare', 'Immer denken, dann vergleichen'))}</select></section>
+    <section><h2>${tr('On the globe instead of the flat map', 'Auf dem Globus statt auf der flachen Karte')}</h2>${[['cont', tr('Continents', 'Kontinente')], ['other', tr('Countries, capitals, flags and regions', 'Länder, Hauptstädte, Flaggen und Regionen')]].map(([k, n]) => `<button class="switch" role="switch" aria-checked="${!!store.globe[k]}" data-do="globe" data-v="${k}">${n}</button>`).join('')}<p class="small dim">${tr('You can also change this during a question, with the button beside it.', 'Das geht auch während einer Frage, mit dem Knopf daneben.')}</p></section>
     <section><h2>${tr('Voice', 'Stimme')}</h2><button class="switch" role="switch" aria-checked="${!!store.voice}" data-do="voice">${tr('Read every answer aloud', 'Jede Antwort vorlesen')}</button>${canSpeak() ? '' : `<p class="warnline">${tr('This device has no English voice.', 'Dieses Gerät hat keine deutsche Stimme.')}</p>`}</section>
     <section><h2>${tr('Progress', 'Fortschritt')}</h2><p>${tr('It is stored only in this browser.', 'Er liegt nur in diesem Browser.')}</p><nav class="links">${link('#move', tr('Move or back up', 'Übertragen, sichern'))}<button data-do="reset">${tr('Delete everything', 'Alles löschen')}</button></nav><p class="warnline" id="sure" hidden>${tr('This cannot be undone. Press again to delete all progress.', 'Das lässt sich nicht rückgängig machen. Noch mal drücken, um alles zu löschen.')}</p></section>
-    <section><h2>${tr('About', 'Über')}</h2><p class="small dim">${tr('Borders and places: Natural Earth. Flags: flag-icons by Panayiotis Lipiridis (MIT). Font: Geist (OFL). 197 countries: the 193 members of the United Nations plus Vatican City, Palestine, Kosovo and Taiwan.', 'Grenzen und Orte: Natural Earth. Flaggen: flag-icons von Panayiotis Lipiridis (MIT). Schrift: Geist (OFL). 197 Länder: die 193 Mitglieder der Vereinten Nationen und dazu Vatikanstadt, Palästina, Kosovo und Taiwan.')}</p></section>`);
+    <section><h2>${tr('About', 'Über')}</h2><p class="small dim">${tr('Borders and places: Natural Earth. Flags: flag-icons by Panayiotis Lipiridis (MIT), those of the states from Wikimedia Commons. Font: Geist (OFL). 197 countries: the 193 members of the United Nations plus Vatican City, Palestine, Kosovo and Taiwan.', 'Grenzen und Orte: Natural Earth. Flaggen: flag-icons von Panayiotis Lipiridis (MIT), die der Bundesstaaten und Bundesländer von Wikimedia Commons. Schrift: Geist (OFL). 197 Länder: die 193 Mitglieder der Vereinten Nationen und dazu Vatikanstadt, Palästina, Kosovo und Taiwan.')}</p></section>`);
   background(topic('place'));
 }
 
 function donePage() {
   if (!result) return go('#');
   const { mode, engine, t } = result;
-  const what = (key) => { const i = key.indexOf(':'), x = topic(key.slice(0, i)), item = key.slice(i + 1); return `<p>${x.id === 'flag' ? flag(item) : ''}${esc(pairText(x, item))}</p>`; };
+  const what = (key) => { const i = key.indexOf(':'), x = topic(key.slice(0, i)), item = key.slice(i + 1); return `<p>${x.flag ? flag(item) : ''}${esc(pairText(x, item))}</p>`; };
   if (mode === 'learn') {
     const s = engine.s.stats, spent = Math.round(engine.s.spent / 60000), p = plan(), sum = total(engine.topics);
     page(`${header(tr('Done for now', 'Fertig für jetzt'), '#')}
@@ -154,10 +155,10 @@ function paintKnown(t) {
 async function mapPage(id, viewId) {
   const t = topic(id ?? '') ?? topic(colourBy);
   colourBy = t.id;
-  const vs = t.kind === 'state' ? [t.groups[0].view] : t.kind === 'country' ? VIEWS.filter((v) => !v.state || places.states[v.id]).map((v) => v.id) : [...new Set(t.groups.map((g) => g.view))];
-  const v = vs.includes(viewId) ? viewId : vs[0];
+  const flat = t.kind === 'state' ? [t.groups[0].view] : t.kind === 'country' ? VIEWS.filter((v) => v.id !== 'globe' && (!v.state || places.states[v.id])).map((v) => v.id) : [...new Set(t.groups.map((g) => g.view))];
+  const vs = globeKey(t) ? ['globe', ...flat] : flat, v = vs.includes(viewId) ? viewId : onGlobe(t) ? 'globe' : flat[0];
   const shown = VIEWS.find((x) => x.id === v), st = shown.state && t.kind === 'country' ? topic(`st-${v}`) : t;
-  await loadFlags();
+  await Promise.all([loadFlags(), st.kind === 'state' && topic(`fl-${st.groups[0].view}`) && loadFlags(`flags-${st.groups[0].view}`)]);
   await showMap(map, st, { view: v });
   if (!location.hash.startsWith('#map')) return;
   map.dots = null; map.quiet = st.kind === 'cont' || v === 'world';
@@ -182,7 +183,7 @@ async function mapPage(id, viewId) {
     map.draw();
     document.getElementById('card').innerHTML = card(st, item, raw);
     room();
-    if (a) { const [x, y] = map.toScreen(...a), f = map.free(); if (y > f.y + f.h - 24 || y < f.y + 20 || x < f.x + 24 || x > map.w - 24) map.fly({ ...map.cam, x: a[0], y: a[1] }, 300); }
+    if (a) map.bring(a);
   };
   map.onTap = (x, y) => {
     const raw = map.hit(x, y);
@@ -203,7 +204,7 @@ function card(t, item, raw) {
   const states = asks.map((id) => { const f = store.facts[`${id}:${item}`]; return `<span><i class="${level(f)}"></i>${name(topic(id))}: ${placeLine(f)}</span>`; }).join('');
   const hooks = asks.map((id) => store.notes[`${id}:${item}`]).filter(Boolean).map((n) => `<p class="mine">${esc(n)}</p>`).join('');
   const hints = asks.map((id) => [topic(id), hookOf(topic(id), item)]).filter((x) => x[1]).map(([x, h]) => (asks.length > 1 ? `<dt>${tr(...x.one)}</dt><dd>${esc(h)}</dd>` : `<p>${esc(h)}</p>`)).join('');
-  return `<div class="flagrow">${t.kind === 'country' ? flag(item, 'large') : ''}<div class="grow"><p class="sol">${esc(name(o))}${other(o)}</p>${o.cap ? `<p>${tr('Capital', 'Hauptstadt')}: ${esc(tr(...o.cap))}${other({ en: o.cap[0], de: o.cap[1] })}</p>` : ''}</div>${sayButton(o.cap ? `${name(o)}, ${tr(...o.cap)}` : name(o))}</div>${o.note ? `<p class="small">${esc(tr(...o.note))}</p>` : ''}${about.length ? `<dl>${about.map((x) => `<dt>${tr(...x.one)}</dt><dd>${esc(name(answerOf(x, item)))}</dd>`).join('')}</dl>` : ''}${hints ? (asks.length > 1 ? `<dl>${hints}</dl>` : hints) : ''}${hooks}<div class="legend">${states}</div>`;
+  return `<div class="flagrow">${['country', 'state'].includes(t.kind) ? flag(item, 'large') : ''}<div class="grow"><p class="sol">${esc(name(o))}${other(o)}</p>${o.cap ? `<p>${tr('Capital', 'Hauptstadt')}: ${esc(tr(...o.cap))}${other({ en: o.cap[0], de: o.cap[1] })}</p>` : ''}</div>${sayButton(o.cap ? `${name(o)}, ${tr(...o.cap)}` : name(o))}</div>${o.note ? `<p class="small">${esc(tr(...o.note))}</p>` : ''}${about.length ? `<dl>${about.map((x) => `<dt>${tr(...x.one)}</dt><dd>${esc(name(answerOf(x, item)))}</dd>`).join('')}</dl>` : ''}${hints ? (asks.length > 1 ? `<dl>${hints}</dl>` : hints) : ''}${hooks}<div class="legend">${states}</div>`;
 }
 
 // ---- starting and ending
@@ -265,6 +266,7 @@ root.addEventListener('click', (e) => {
   if (what === 'all') { const ts = topics.filter((t) => (t.part ?? '') === v), any = ts.some(isOn); for (const t of ts) store.on[t.id] = !any; save(); return route(); }
   if (what === 'day') return showDay(b);
   if (what === 'say') return speak(v);
+  if (what === 'globe') { store.globe[v] = !store.globe[v]; save(); return route(); }
   if (what === 'voice') { store.voice = !store.voice; save(); route(); return store.voice && speak(tr('Read every answer aloud', 'Jede Antwort vorlesen')); }
   if (what === 'calendar') return addToCalendar(v, document.getElementById('sitting').value, store.minutes);
   if (what === 'reload') return location.reload();
@@ -287,7 +289,7 @@ addEventListener('resize', () => { if (!quiz && !location.hash.startsWith('#map'
 addEventListener('pagehide', save);
 
 ui.lang = store.lang; document.documentElement.lang = ui.lang;
-load().then(route, fail);
+load().then(() => { route(); if (store.globe.cont || store.globe.other) loadView('globe').catch(() => {}); }, fail);
 loadHooks();
 if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.trainer = { map, store, topics, count: counting, get quiz() { return quiz; }, typing }; // for tests in the console
