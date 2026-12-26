@@ -68,16 +68,24 @@ async function realInput(p) {
     for (let n = 0; n < 4 && (at = await place('ocean', 'southernocean'))[2] < 0.35; n++) { await p.act(point('one', kind, [['move', mx, my + k * 0.4], ['down'], ['move', mx, my], ['move', mx, my - k * 0.4], ['wait'], ['up']])); await wait(200); }
     await click(at, 150); check((await state()).phase === 'right', `${kind}: the globe can be turned to the Southern Ocean, and a tap on it counts`);
     await ask('atlanticocean', 'tap', 'ocean'); await js('map.fit([15, 18, 1, 1], 0); return "1";'); await click(await js("return JSON.stringify(map.toScreen(18, 35));"), 150); check((await state()).phase === 'right', `${kind}: the Mediterranean counts for the Atlantic`);
-    await js('if (q && !q.closed) q.finish(true); delete trainer.store.order; return "1";');
-    await open('#order'); const top = await js("const page = document.querySelector('.page'); document.querySelector('.order').scrollIntoView(); page.scrollTop -= 100; return JSON.stringify(page.scrollTop);"); // on small screens the first rows are further down
-    const [gx, gy] = await middle('[data-id=flag] .grip'), [, ty] = await middle('[data-id=cont] .grip');
-    await p.act(point('one', kind, [['move', gx, gy], ['down'], ['move', gx, gy - 20], ['move', gx, ty - 12], ['wait'], ['up']])); await wait(300);
-    check((await order())[0] === 'flag' && await js("return JSON.stringify(trainer.topics[0].id === 'flag' && trainer.store.order['']?.[0] === 'flag');"), `${kind}: a topic can be dragged to the top`);
-    await p.act(point('one', kind, [['move', gx, ty], ['down'], ['move', gx, ty + 60], ['move', gx, +height - 12], ...Array(9).fill(['wait']), ['up']])); await wait(300);
-    check((await order()).indexOf('flag') > 6 && await js("return JSON.stringify(document.querySelector('.page').scrollTop);") > top + 40, `${kind}: near the edge the list moves along (now at place ${(await order()).indexOf('flag') + 1})`);
-    await js("document.querySelector('.page').scrollTop = 0; return '1';"); const was = await order(); await click(await middle(`[data-id=${was[0]}] [data-do=down]`), 200); check((await order())[1] === was[0], `${kind}: the arrow moves a topic down`);
-    await js(`document.querySelector('[data-id=${was[0]}] .grip').focus(); return "1";`); await p.act(press('\uE013')); await wait(200); check((await order())[0] === was[0], 'the up key moves it back');
-    await js("document.querySelector('[data-do=unsort]').click(); await wait(100); return '1';"); check(String(await order()) === String(first), 'the original order comes back');
+    for (const at of ['#', '#order']) { // topics can be dragged on the first page and on a page of its own
+      const who = `${kind}, ${at === '#' ? 'first page' : 'order page'}`;
+      await js('if (q && !q.closed) q.finish(true); delete trainer.store.order; return "1";');
+      await open(at); const top = await js("const page = document.querySelector('.page'); document.querySelector('.order').scrollIntoView(); page.scrollTop -= 100; return JSON.stringify(page.scrollTop);"); // on small screens the first rows are further down
+      const [gx, gy] = await middle('[data-id=flag] .grip'), [, ty] = await middle('[data-id=cont] .grip');
+      await p.act(point('one', kind, [['move', gx, gy], ['down'], ['move', gx, gy - 20], ['move', gx, ty - 12], ['wait'], ['up']])); await wait(400);
+      check((await order())[0] === 'flag' && await js("return JSON.stringify(trainer.topics[0].id === 'flag' && trainer.store.order['']?.[0] === 'flag');"), `${who}: a topic can be dragged to the top`);
+      if (at === '#') check(await js(`return JSON.stringify(/^(Flaggen|Flags)/.test(document.querySelector('.next').innerText) && document.querySelector('.page').scrollTop === ${top});`), `${who}: it comes first in Learn, and the page stays where it was`);
+      await p.act(point('one', kind, [['move', gx, ty], ['down'], ['move', gx, ty + 60], ['move', gx, +height - 12], ...Array(9).fill(['wait']), ['up']])); await wait(400);
+      check((await order()).indexOf('flag') > 6 && await js("return JSON.stringify(document.querySelector('.page').scrollTop);") > top + 40, `${who}: near the edge the list moves along (now at place ${(await order()).indexOf('flag') + 1})`);
+      await js("document.querySelector('.page').scrollTop = 0; return '1';"); const was = await order(), focus = () => js(`document.querySelector('[data-id=${was[0]}] .grip').focus(); return "1";`);
+      if (at === '#') { await focus(); await p.act(press('\uE015')); await wait(400); } else await click(await middle(`[data-id=${was[0]}] [data-do=down]`), 200);
+      check((await order())[1] === was[0], `${who}: the ${at === '#' ? 'down key' : 'arrow'} moves a topic down`);
+      if (at !== '#') await focus(); // on the first page the handle must have kept it
+      await p.act(press('\uE013')); await wait(400); check((await order())[0] === was[0], `${who}: the up key moves it back`);
+      if (at === '#') { await js(`document.querySelector('[data-id=${was[0]}]').scrollIntoView({ block: 'center' }); return '1';`); await click(await middle(`[data-id=${was[0]}] .open`)); check(await js(`return JSON.stringify(location.hash === '#topic/${was[0]}');`), `${who}: a tap on the name still opens the topic`); await open('#order'); }
+      await js("document.querySelector('[data-do=unsort]').click(); await wait(100); return '1';"); check(String(await order()) === String(first), 'the original order comes back');
+    }
   }
   return h.failed;
 }

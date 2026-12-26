@@ -10,7 +10,7 @@ Learn to point out and name countries, capitals, flags and states on the map: <h
 - Statistics: how much of everything you know, minutes per day, how long the rest will take, and the places you miss or mix up most
 - Free practice, a final test and filling an empty map from memory. A pause button stops the clock.
 - A map to look around: it shows what you know, or everything of a topic with borders and names. Its search finds any place in both languages, also with a small typo.
-- The topics can be put in any order; Learn follows it
+- The topics can be dragged into any order on the first page; Learn follows it
 - Works on phones and offline. Your progress stays on your device and can be moved by QR code or link.
 
 ## How it is made

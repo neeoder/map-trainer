@@ -13,7 +13,7 @@ import { store, save, reset, broken } from './store.js';
 import { movePage, moveAction, importFrom } from './move.js';
 import { namesOf } from './names.js';
 import { Search, closeUp } from './search.js';
-import { orderPage, orderAction, listen } from './order.js';
+import { orderPage, orderAction, listen, grip } from './order.js';
 import { speak, hush, canSpeak } from './voice.js';
 import { tomorrow, addToCalendar } from './calendar.js';
 
@@ -58,15 +58,15 @@ function home() {
   } else if (p.due) head = `<div><p class="next">${tr('Re-checks', 'Kontrolle')}</p><p class="dim">${tr(`${p.due} places are due`, `${p.due} sind fällig`)}</p></div>${minutes()}<button class="main start" data-do="learn">${tr('Start', 'Los')}</button>`;
   else head = `<div><p class="next">${tr('Everything is learned for now', 'Für jetzt ist alles gelernt')}</p><p class="dim">${p.again < Infinity ? tr(`The next re-check is due ${when(p.again)}.`, `Die nächste Kontrolle ist ${when(p.again)} fällig.`) : tr('More topics are waiting below.', 'Weiter unten warten noch mehr Themen.')}</p></div>${minutes()}`;
   if (p.sum.can || p.sum.shaky) head += `<button data-do="repeat">${tr('Only repeat, nothing new', 'Nur wiederholen, nichts Neues')}</button>`;
-  const row = (t) => { const k = count(t), on = isOn(t); return `<div class="row pair ${on ? '' : 'off'}"><button class="open" data-do="go" data-v="#topic/${t.id}"><span>${name(t)}</span><span class="num">${k.learned + k.solid} / ${t.items.length}</span>${bar(k)}</button><button class="flip" role="switch" aria-checked="${on}" data-do="toggle" data-v="${t.id}" aria-label="${tr(`Learn: ${name(t)}`, `${name(t)} lernen`)}"></button></div>`; };
-  const list = (s) => { const ts = topics.filter((t) => t.section === s.id), any = ts.some(isOn); return !ts.length ? '' : `<section><div class="head"><h2>${name(s)}</h2><button class="link" data-do="all" data-v="${s.id}">${any ? tr('All off', 'Alle aus') : tr('All on', 'Alle an')}</button></div><div>${ts.map(row).join('')}</div></section>`; };
+  const row = (t) => { const k = count(t), on = isOn(t); return `<div class="row pair ${on ? '' : 'off'}" data-id="${t.id}">${grip(t)}<button class="open" data-do="go" data-v="#topic/${t.id}"><span>${name(t)}</span><span class="num">${k.learned + k.solid} / ${t.items.length}</span>${bar(k)}</button><button class="flip" role="switch" aria-checked="${on}" data-do="toggle" data-v="${t.id}" aria-label="${tr(`Learn: ${name(t)}`, `${name(t)} lernen`)}"></button></div>`; };
+  const list = (s) => { const ts = topics.filter((t) => t.section === s.id), any = ts.some(isOn); return !ts.length ? '' : `<div class="head" data-section="${s.id}"><h2>${name(s)}</h2><button class="link" data-do="all" data-v="${s.id}">${any ? tr('All off', 'Alle aus') : tr('All on', 'Alle an')}</button></div>${ts.map(row).join('')}`; };
   page(`${header('Map Trainer')}
     ${p.list.length ? `<button class="total" data-do="go" data-v="#stats"><span>${tr(`<b>${num(p.sum.can)}</b> of ${num(p.sum.all)} known`, `<b>${num(p.sum.can)}</b> von ${num(p.sum.all)} gekonnt`)}</span><span>${percent(p.sum.can, p.sum.all)}${tr('%', ' %')}</span>${bar(p.sum)}</button>` : ''}
     <section>${head}</section>
     <nav class="links">${link('#map', tr('Look around', 'Umsehen'))}${link('#stats', tr('Statistics', 'Statistik'))}${link('#move', tr('Move', 'Übertragen'))}${link('#settings', tr('Settings', 'Optionen'))}</nav>
     ${broken ? `<p class="warnline">${tr('This browser does not store anything, so your progress will be lost.', 'Dieser Browser speichert nichts, dein Fortschritt geht verloren.')}</p>` : ''}
     <section><div class="head"><h2>${tr('Topics', 'Themen')}</h2><button class="link" data-do="go" data-v="#order">${tr('Change the order', 'Reihenfolge ändern')}</button></div>${legend()}</section>
-    ${SECTIONS.map(list).join('')}`);
+    <div class="order">${SECTIONS.map(list).join('')}</div>`);
   background(p.next ?? topic('place'));
 }
 
@@ -323,7 +323,7 @@ root.addEventListener('click', (e) => {
   if (what === 'reset') { const s = document.getElementById('sure'); if (s.hidden) s.hidden = false; else { reset(); go('#'); } return; }
   moveAction(what, v, route);
 });
-listen(root);
+listen(root, (id) => { if (location.hash.length > 1) return; route(); root.querySelector(`[data-id="${id}"] .grip`).focus({ preventScroll: true }); }); // on the first page another topic may be the next one now
 const showDay = (e) => { const col = e.closest?.('.col'), out = document.getElementById('day'); if (col && out) { root.querySelectorAll('.col.shown').forEach((c) => c.classList.remove('shown')); col.classList.add('shown'); out.innerHTML = dayLine(col.dataset.v); } };
 root.addEventListener('pointerover', (e) => showDay(e.target));
 root.addEventListener('focusin', (e) => showDay(e.target));
