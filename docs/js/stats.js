@@ -2,12 +2,12 @@
 import { ui, tr, name, topic, topics, answerOf } from './data.js';
 import { store } from './store.js';
 import { level, dueAt, asked } from './learn.js';
-import { dayKey, count, total, bar, percent, record, timeToGo, waiting } from './count.js';
+import { dayKey, count, total, bar, percent, record, timeToGo, waiting, gradient } from './count.js';
 import { esc } from './quiz.js';
 
 export const LEVELS = { solid: ['solid', 'sitzt'], learned: ['learned', 'gelernt'], shaky: ['shaky', 'wackelig'], new: ['new', 'neu'] };
 /** What the four colours mean; with numbers if there are some. */
-export const legend = (c) => `<div class="legend">${Object.entries(LEVELS).map(([k, n]) => `<span><i class="${k}"></i>${tr(...n)}${c ? ` <b>${num(c[k])}</b>` : ''}</span>`).join('')}</div>`;
+export const legend = (c) => (store.smooth && !c ? `<div class="legend"><span><i class="new"></i>${tr(...LEVELS.new)}</span><span>${tr(...LEVELS.shaky)}<i class="scale" style="background:${gradient}"></i>${tr(...LEVELS.solid)}</span></div>` : `<div class="legend">${Object.entries(LEVELS).map(([k, n]) => `<span><i class="${k}"></i>${tr(...n)}${c ? ` <b>${num(c[k])}</b>` : ''}</span>`).join('')}</div>`);
 
 export const num = (n) => n.toLocaleString(ui.lang);
 /** 25 min, 1 h 20 min */

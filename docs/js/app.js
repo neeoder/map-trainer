@@ -1,9 +1,9 @@
 // Pages and navigation. The address after "#" says which page is open, so that "back" works everywhere.
 import { ui, tr, name, load, loadView, loadLayer, topics, topic, arrange, places, VIEWS, SECTIONS, loadFlags, loadHooks, hookOf, flag, answerOf, pairText, tappedName } from './data.js';
 import { MapView } from './map.js';
-import { Sitting, Test, Practice, level } from './learn.js';
+import { Sitting, Test, Practice, level, mastery } from './learn.js';
 import * as counting from './count.js';
-import { count, total, bar, percent, waiting } from './count.js';
+import { count, total, bar, percent, waiting, shade, useColours } from './count.js';
 import { LEVELS, legend, num, when, placeLine, dayLine, hardest, mixups, statsPage, placeTable } from './stats.js';
 import { known } from './hints.js';
 import { Quiz, showMap, partsOf, anchorOf, onGlobe, viewButton, zoomButtons, beside, icon, esc, langSwitch, sayButton, typing } from './quiz.js';
@@ -107,6 +107,7 @@ function settings() {
   page(`${header(tr('Settings', 'Optionen'), '#')}
     <section><h2>${tr('When you have to name a place', 'Wenn du einen Ort benennen sollst')}</h2><select data-change="naming">${o('auto', tr('Type on the PC, think on the phone', 'Am PC tippen, am Handy denken'))}${o('type', tr('Always type', 'Immer tippen'))}${o('think', tr('Always think, then compare', 'Immer denken, dann vergleichen'))}</select></section>
     <section><h2>${tr('On the globe instead of the flat map', 'Auf dem Globus statt auf der flachen Karte')}</h2>${[['cont', tr('Continents', 'Kontinente')], ['sea', tr('Oceans and seas', 'Ozeane und Meere')], ['land', tr('Cities, mountains, rivers, islands and lakes', 'Städte, Gebirge, Flüsse, Inseln und Seen')], ['other', tr('Countries, capitals, flags and regions', 'Länder, Hauptstädte, Flaggen und Regionen')]].map(([k, n]) => `<button class="switch" role="switch" aria-checked="${!!store.globe[k]}" data-do="globe" data-v="${k}">${n}</button>`).join('')}<p class="small dim">${tr('The button beside a question, on the first page and in Look around does the same.', 'Der Knopf neben einer Frage, auf der Startseite und beim Umsehen macht dasselbe.')}</p></section>
+    <section><h2>${tr('Colours for what you know', 'Farben für das, was du kannst')}</h2><button class="switch" role="switch" aria-checked="${!!store.smooth}" data-do="smooth">${tr('Colour gradient instead of three fixed colours', 'Farbverlauf statt drei fester Farben')}</button>${legend()}<p class="small dim">${store.smooth ? tr('The better you know a place, the greener it gets: with every right answer, and a little less with every miss.', 'Je besser du einen Ort kannst, desto grüner wird er: mit jeder richtigen Antwort, und mit jedem Fehler etwas weniger.') : tr('On the maps, in the bars and in the statistics.', 'Auf den Karten, in den Balken und in der Statistik.')}</p></section>
     <section><h2>${tr('Voice', 'Stimme')}</h2><button class="switch" role="switch" aria-checked="${!!store.voice}" data-do="voice">${tr('Read every answer aloud', 'Jede Antwort vorlesen')}</button>${canSpeak() ? '' : `<p class="warnline">${tr('This device has no English voice.', 'Dieses Gerät hat keine deutsche Stimme.')}</p>`}</section>
     <section><h2>${tr('Progress', 'Fortschritt')}</h2><p>${tr('It is stored only in this browser.', 'Er liegt nur in diesem Browser.')}</p><nav class="links">${link('#move', tr('Move or back up', 'Übertragen, sichern'))}<button data-do="reset">${tr('Delete everything', 'Alles löschen')}</button></nav><p class="warnline" id="sure" hidden>${tr('This cannot be undone. Press again to delete all progress.', 'Das lässt sich nicht rückgängig machen. Noch mal drücken, um alles zu löschen.')}</p></section>
     <section><h2>${tr('About', 'Über')}</h2><p class="small dim">${tr('Borders and places: Natural Earth. Flags: flag-icons by Panayiotis Lipiridis (MIT), those of the states from Wikimedia Commons. Font: Geist (OFL). 197 countries: the 193 members of the United Nations plus Vatican City, Palestine, Kosovo and Taiwan.', 'Grenzen und Orte: Natural Earth. Flaggen: flag-icons von Panayiotis Lipiridis (MIT), die der Bundesstaaten und Bundesländer von Wikimedia Commons. Schrift: Geist (OFL). 197 Länder: die 193 Mitglieder der Vereinten Nationen und dazu Vatikanstadt, Palästina, Kosovo und Taiwan.')}</p></section>`);
@@ -153,7 +154,7 @@ async function background(t) {
 }
 function paintKnown(t) {
   map.clearMarks(); map.pulse = null;
-  for (const i of t.items) { const l = level(fact(t, i)); if (l !== 'new') for (const p of partsOf(map, t, i)) map.paint.set(p, { fill: LEVEL[l] }); }
+  for (const i of t.items) { const l = level(fact(t, i)); if (l !== 'new') for (const p of partsOf(map, t, i)) map.paint.set(p, { fill: store.smooth ? shade(mastery(fact(t, i))) : LEVEL[l] }); }
   map.draw();
 }
 /** Everything there is in one colour, with its borders: nothing about what is known. */
@@ -233,7 +234,7 @@ function card(t, item, raw) {
   if (!o) return `<p class="sol">${esc(tappedName(raw) ?? '')}</p>`;
   const about = t.kind === 'country' ? topics.filter((x) => x.part === 'about' && x.group.has(item)) : [];
   const asks = t.kind === 'country' ? ['place', 'cap', 'flag', ...about.filter(isOn).map((x) => x.id)] : t.kind === 'state' ? topics.filter((x) => x.groups[0].view === t.groups[0].view && x.kind === 'state').map((x) => x.id) : [t.id];
-  const states = asks.map((id) => { const f = store.facts[`${id}:${item}`]; return `<span><i class="${level(f)}"></i>${name(topic(id))}: ${placeLine(f)}</span>`; }).join('');
+  const states = asks.map((id) => { const f = store.facts[`${id}:${item}`]; return `<span><i class="${level(f)}" ${store.smooth && f?.s ? `style="background:${shade(mastery(f))}"` : ''}></i>${name(topic(id))}: ${placeLine(f)}</span>`; }).join('');
   const hooks = asks.map((id) => store.notes[`${id}:${item}`]).filter(Boolean).map((n) => `<p class="mine">${esc(n)}</p>`).join('');
   const hints = asks.map((id) => [topic(id), hookOf(topic(id), item)]).filter((x) => x[1]).map(([x, h]) => (asks.length > 1 ? `<dt>${tr(...x.one)}</dt><dd>${esc(h)}</dd>` : `<p>${esc(h)}</p>`)).join('');
   return `<div class="flagrow">${['country', 'state'].includes(t.kind) ? flag(item, 'large') : ''}<div class="grow"><p class="sol">${esc(name(o))}${other(o)}</p>${o.cap ? `<p>${tr('Capital', 'Hauptstadt')}: ${esc(tr(...o.cap))}${other({ en: o.cap[0], de: o.cap[1] })}</p>` : ''}</div>${sayButton(o.cap ? `${name(o)}, ${tr(...o.cap)}` : name(o))}</div>${o.note ? `<p class="small">${esc(tr(...o.note))}</p>` : ''}${about.length ? `<dl>${about.map((x) => `<dt>${tr(...x.one)}</dt><dd>${esc(name(answerOf(x, item)))}</dd>`).join('')}</dl>` : ''}${hints ? (asks.length > 1 ? `<dl>${hints}</dl>` : hints) : ''}${hooks}${store.lit ? '' : `<div class="legend">${states}</div>`}`;
@@ -317,12 +318,14 @@ root.addEventListener('click', (e) => {
     route(); return root.querySelector(`[data-do=globe][data-v="${v}"]${b.matches('.view') ? '.view' : ':not(.view)'}`)?.focus({ preventScroll: true });
   }
   if (what === 'lit' || what === 'names') { store[what] = !store[what]; save(); b.setAttribute('aria-pressed', store[what]); root.querySelector('[data-do=names]').hidden = !store.lit; return looking?.draw(); }
+  if (what === 'smooth') { store.smooth = !store.smooth; save(); useColours(); route(); return root.querySelector('[data-do=smooth]').focus({ preventScroll: true }); }
   if (what === 'voice') { store.voice = !store.voice; save(); route(); return store.voice && speak(tr('Read every answer aloud', 'Jede Antwort vorlesen')); }
   if (what === 'calendar') return addToCalendar(v, document.getElementById('sitting').value, store.minutes);
   if (what === 'reload') return location.reload();
-  if (what === 'reset') { const s = document.getElementById('sure'); if (s.hidden) s.hidden = false; else { reset(); go('#'); } return; }
+  if (what === 'reset') { const s = document.getElementById('sure'); if (s.hidden) s.hidden = false; else { reset(); useColours(); go('#'); } return; }
   moveAction(what, v, route);
 });
+useColours();
 listen(root, (id) => { if (location.hash.length > 1) return; route(); root.querySelector(`[data-id="${id}"] .grip`).focus({ preventScroll: true }); }); // on the first page another topic may be the next one now
 const showDay = (e) => { const col = e.closest?.('.col'), out = document.getElementById('day'); if (col && out) { root.querySelectorAll('.col.shown').forEach((c) => c.classList.remove('shown')); col.classList.add('shown'); out.innerHTML = dayLine(col.dataset.v); } };
 root.addEventListener('pointerover', (e) => showDay(e.target));

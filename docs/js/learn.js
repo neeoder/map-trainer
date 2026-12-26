@@ -17,6 +17,8 @@ const MAX_MISSES = 5;
 
 export const passes = (f) => (f?.k ? 1 : 3);
 export const level = (f) => (!f?.s ? 'new' : f.s === 1 ? 'shaky' : f.r >= passes(f) ? 'solid' : 'learned');
+/** How well a fact is known, from 0 (missed so far) to 1 (solid), or null if it is new: the right answers and re-checks on the way there, and for the shades in between the share of right answers. */
+export const mastery = (f) => (!f?.s ? null : ((f.s === 1 ? Math.min(f.ok, NEED - 1) : NEED + 3 * Math.min(1, f.r / passes(f))) + 1 - f.m / Math.max(1, f.m, asked(f))) / (NEED + 4));
 /** The next morning at four, so that a late evening still belongs to its day, but at least eight hours later. */
 const anotherDay = (t) => { const d = new Date(t - 4 * HOUR); d.setHours(28, 0, 0, 0); return Math.max(d.getTime(), t + 8 * HOUR); };
 /** When a learned fact comes back: what was missed again after the answer had been shown after an hour, everything else after

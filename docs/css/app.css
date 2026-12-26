@@ -92,11 +92,13 @@ section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .row .num { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 400; }
 .know { grid-column: 1 / -1; display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--raised); }
 .know i { min-width: 0; }
-.solid { background: var(--right); } .learned { background: var(--learned); } .shaky { background: var(--warn); } .new { background: var(--raised); }
+.know.flow { gap: 0; }
+.solid { background: var(--right); } .learned { background: var(--learned-now, var(--learned)); } .shaky { background: var(--shaky-now, var(--warn)); } .new { background: var(--raised); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; color: var(--dim); }
 .legend span { display: flex; align-items: center; gap: 7px; }
 .legend i { width: 11px; height: 11px; border-radius: 3px; }
 .legend i.new { background: var(--land); }
+.legend i.scale { width: 92px; }
 .links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .pick { display: grid; gap: 8px; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 14px; }

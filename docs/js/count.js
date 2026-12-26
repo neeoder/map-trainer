@@ -1,6 +1,6 @@
 // What the progress bars and the statistics are made of: how much is known, and answers and time per day and per topic.
 import { store } from './store.js';
-import { level, isDue, dueAt, asked } from './learn.js';
+import { level, mastery, isDue, dueAt, asked } from './learn.js';
 
 const two = (n) => String(n).padStart(2, '0');
 /** The day a moment belongs to, as 2026-12-25. A day ends at four in the morning. */
@@ -21,23 +21,31 @@ export function countAnswer(res, mode, topicId) {
 /** Takes the last answer back, after "that was a slip". */
 export function uncount() { for (const [now, was] of last ?? []) Object.assign(now, was); last = null; }
 
+// ---- the colours of what is known: three fixed ones or, if that is switched on, a gradient
+const SCALE = [[184, 71, 60], [201, 120, 58], [195, 162, 63], [143, 184, 84], [99, 210, 151]], STEPS = 7;
+/** The colour in the gradient, from 0 (hardly known) to 1 (solid). It also gets lighter on the way. */
+export const shade = (x) => { const at = Math.max(0, Math.min(1, x)) * (SCALE.length - 1), i = Math.min(SCALE.length - 2, Math.floor(at)); return `rgb(${SCALE[i].map((v, n) => Math.round(v + (SCALE[i + 1][n] - v) * (at - i))).join(' ')})`; };
+export const gradient = `linear-gradient(90deg, ${SCALE.map((_, i) => shade(i / (SCALE.length - 1))).join(', ')})`;
+/** Where only the levels are shown, they get their colours from the gradient as well. */
+export function useColours() { for (const [k, x] of [['--shaky-now', 0.2], ['--learned-now', 0.57]]) if (store.smooth) document.documentElement.style.setProperty(k, shade(x)); else document.documentElement.style.removeProperty(k); }
+
 // ---- how much is known
 
 const fact = (t, i) => store.facts[`${t.id}:${i}`];
 /** How many places of a topic are new, shaky, learned or solid, and how many are due for a re-check. */
 export function count(t, items = t.items) {
-  const c = { new: 0, shaky: 0, learned: 0, solid: 0, due: 0 }, now = Date.now();
-  for (const i of items) { const f = fact(t, i); c[level(f)]++; if (isDue(f, now)) c.due++; }
+  const c = { new: 0, shaky: 0, learned: 0, solid: 0, due: 0, steps: Array(STEPS).fill(0) }, now = Date.now();
+  for (const i of items) { const f = fact(t, i), x = mastery(f); c[level(f)]++; if (isDue(f, now)) c.due++; if (x !== null) c.steps[Math.min(STEPS - 1, Math.floor(x * STEPS))]++; }
   return c;
 }
 /** The same for several topics together, with `all` and `can` (learned or solid). */
 export function total(topics) {
-  const sum = { new: 0, shaky: 0, learned: 0, solid: 0, due: 0 };
-  for (const t of topics) { const c = count(t); for (const k in sum) sum[k] += c[k]; }
-  return { ...sum, all: sum.new + sum.shaky + sum.learned + sum.solid, can: sum.learned + sum.solid };
+  const sum = { new: 0, shaky: 0, learned: 0, solid: 0, due: 0 }, steps = Array(STEPS).fill(0);
+  for (const t of topics) { const c = count(t); for (const k in sum) sum[k] += c[k]; c.steps.forEach((n, i) => { steps[i] += n; }); }
+  return { ...sum, steps, all: sum.new + sum.shaky + sum.learned + sum.solid, can: sum.learned + sum.solid };
 }
-/** A bar in the colours of the four levels. */
-export const bar = (c) => `<span class="know" aria-hidden="true">${['solid', 'learned', 'shaky', 'new'].map((k) => (c[k] ? `<i class="${k}" style="flex:${c[k]}"></i>` : '')).join('')}</span>`;
+/** A bar in the colours of the four levels, or in the gradient. */
+export const bar = (c) => (store.smooth ? `<span class="know flow" aria-hidden="true">${c.steps.map((n, i) => (n ? `<i style="flex:${n};background:${shade(i / (STEPS - 1))}"></i>` : '')).reverse().join('')}${c.new ? `<i class="new" style="flex:${c.new}"></i>` : ''}</span>` : `<span class="know" aria-hidden="true">${['solid', 'learned', 'shaky', 'new'].map((k) => (c[k] ? `<i class="${k}" style="flex:${c[k]}"></i>` : '')).join('')}</span>`);
 export const percent = (part, all) => (all ? Math.floor((part / all) * 100) : 0);
 
 /** How a topic went so far: answers, right ones, the usual thinking time. */
