@@ -1,5 +1,5 @@
 // The extra topics. One line per item:
-//   English | Deutsch | other accepted names, separated by ";" | names in the map data, if they differ
+//   English | Deutsch | other accepted names, separated by ";" | names in the map data, if they differ | west south east north, if there is another one elsewhere
 // "land" and points stand for the pieces of land there, taken from the country borders,
 // "poly" and a list of coordinates stands for a shape drawn by hand, where the data has none.
 // Regions have the countries they consist of instead, and after "+" those that may count as well.
@@ -208,7 +208,7 @@ Drakensberg|Drakensberge|Drakensberg;Drakensberg Mountains`],
       ['range-na', 'namerica', 'North America', 'Nordamerika', `
 Rocky Mountains|Rocky Mountains|Rockies;Felsengebirge
 Appalachian Mountains|Appalachen|Appalachians
-Sierra Nevada|Sierra Nevada
+Sierra Nevada|Sierra Nevada|||-122 35 -117 41
 Great Plains|Great Plains|Große Ebenen;Prärie`],
       ['range-sa', 'samerica', 'South America', 'Südamerika', `
 Andes|Anden|The Andes

@@ -4,7 +4,7 @@ import { difference, known } from './hints.js';
 import { store, save } from './store.js';
 import { total, bar, countTime, countAnswer, uncount } from './count.js';
 import { prepare, middle } from './map.js';
-import { WHOLE, around, centre, outlineOf, wrap, mix, prepareSeas } from './globe.js';
+import { WHOLE, around, centre, outlineOf, wrap, mix, prepareLayer } from './globe.js';
 import { speak, hush, canSpeak } from './voice.js';
 
 const DIRECT = 650; // ms until the next question follows a right answer
@@ -16,12 +16,18 @@ const ICON = {
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>', minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>', frame: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>', globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c-5 5-5 12 0 17M12 3.5c5 5 5 12 0 17"/></svg>', flat: '<svg viewBox="0 0 24 24"><path d="M3.5 6.5l5.7-2 5.6 2 5.7-2v13l-5.7 2-5.6-2-5.7 2zM9.2 4.5v13M14.8 6.5v13"/></svg>',
   grip: '<svg viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/></svg>', up: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>', down: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>',
+  find: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
   say: '<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9.2a4 4 0 0 1 0 5.6M18 6.5a8 8 0 0 1 0 11"/></svg>',
 };
 export const icon = (n) => ICON[n].replace('<svg', '<svg class="ico" aria-hidden="true"');
 
 export const sayButton = (text) => (canSpeak() ? `<button class="round say" data-do="say" data-v="${esc(text)}" aria-label="${tr('Read aloud', 'Vorlesen')}">${icon('say')}</button>` : '');
 export const zoomButtons = () => `<div class="zoom"><button data-do="zoom" data-v="in" aria-label="${tr('Zoom in', 'Vergrößern')}">${icon('plus')}</button><button data-do="zoom" data-v="out" aria-label="${tr('Zoom out', 'Verkleinern')}">${icon('minus')}</button><button data-do="zoom" data-v="fit" aria-label="${tr('Back to the whole section', 'Zurück zum Ausschnitt')}">${icon('frame')}</button></div>`;
+
+export const pauseButton = () => `<button class="round" data-do="pause" aria-label="${tr('Pause', 'Pause')}" title="${tr('Pause', 'Pause')}">${icon('pause')}</button>`;
+/** Covers the question and the map while the clock stands still. */
+export const pauseScreen = () => `<div class="pause"><p class="next">${tr('Paused', 'Pause')}</p><p class="dim">${tr('The clock has stopped.', 'Die Uhr steht.')}</p><button class="main start" data-do="pause">${tr('Go on', 'Weiter')}</button></div>`;
 
 /** A phone held sideways: question and panel stand in a column beside the map (same condition as in app.css). */
 export const beside = () => matchMedia('(max-height: 520px) and (min-width: 600px)').matches;
@@ -33,8 +39,9 @@ export function covered(root, map, bottom) {
   return { top: (at('.ask') ?? at('.bar')).bottom + 4, bottom: bottom ?? map.h - at('.foot').top + 8, left: 0, right: 0 };
 }
 
-/** What can be asked on the globe as well: continents, oceans and seas, and everything about countries. Each of the three remembers its own choice. */
-export const globeKey = (t) => (t.kind === 'cont' ? 'cont' : t.under ? 'sea' : ['country', 'set', 'terr'].includes(t.kind) ? 'other' : null);
+/** What can be asked on the globe as well: continents, oceans and seas, what lies on the land (rivers, cities, ...), and everything about countries.
+    Each of the four remembers its own choice. */
+export const globeKey = (t) => (t.kind === 'cont' ? 'cont' : t.under ? 'sea' : t.layer ? 'land' : ['country', 'set', 'terr'].includes(t.kind) ? 'other' : null);
 export const onGlobe = (t) => !!store.globe[globeKey(t)];
 export const viewButton = (t) => { const key = globeKey(t), now = onGlobe(t), text = now ? tr('Flat map', 'Flache Karte') : tr('Globe', 'Globus'); return key ? `<button class="round view" data-do="globe" data-v="${key}" aria-label="${text}" title="${text}">${icon(now ? 'flat' : 'globe')}</button>` : ''; };
 
@@ -51,7 +58,7 @@ export async function showMap(map, topic, group) {
     const file = await loadLayer(topic.layer);
     const data = file[group.view];
     if (topic.layer === 'city') map.layer = { type: 'dots', items: data };
-    else if (v.globe) { const seas = (data.ready ??= prepareSeas(data)); map.layer = { type: 'area', under: true, globe: seas, shapes: seas.shapes.filter((s) => !s.also) }; }
+    else if (v.globe) { const all = (data.ready ??= prepareLayer(data, !topic.lines)); map.layer = { type: topic.lines ? 'line' : 'area', under: topic.under, tone: topic.tone, globe: all, shapes: all.shapes.filter((s) => !s.also) }; }
     else {
       const all = (data.ready ??= prepare(data, !topic.lines).sort((a, b) => b.area - a.area)), lines = file.open?.[group.view]; // the small ones on top
       map.layer = { type: topic.lines ? 'line' : 'area', under: topic.under, tone: topic.tone, shapes: all.filter((s) => !s.also), extra: all.filter((s) => s.also), open: lines && (lines.path ??= prepare([{ id: 'open', r: lines }], false)[0].path) };
@@ -61,7 +68,7 @@ export async function showMap(map, topic, group) {
 }
 
 /** Where something has to be looked for on the whole globe: it doesn't turn by itself then, that would give the answer away. */
-const anywhere = (t, item) => t.kind === 'cont' || (t.under && t.group.get(item).view === 'world');
+export const anywhere = (t, item) => t.kind === 'cont' || (!!t.layer && t.group.get(item).view === 'world');
 
 /** Everything on the map that belongs to an item. */
 export function partsOf(map, topic, item) {
@@ -82,16 +89,18 @@ export class Quiz {
   constructor({ root, map, engine, mode, minutes, onEnd }) {
     Object.assign(this, { root, map, engine, mode, minutes, onEnd, phase: 'load', away: 0 });
     this.key = (e) => this.onKey(e);
-    this.hide = () => { if (document.hidden) this.hidden = performance.now(); else if (this.hidden) { this.away += performance.now() - this.hidden; this.hidden = 0; } };
+    this.hide = () => this.clock();
+    this.begin = () => { if (this.phase === 'ask') this.thought ??= this.thinking(); }; // thinking ends with the first letter; phones don't send usable key events while typing
     document.addEventListener('keydown', this.key);
     document.addEventListener('visibilitychange', this.hide);
+    root.addEventListener('input', this.begin);
     map.onTap = (x, y) => this.tapped(x, y);
     this.last = performance.now();
   }
 
   close() {
     clearTimeout(this.timer); this.closed = true; hush();
-    document.removeEventListener('keydown', this.key); document.removeEventListener('visibilitychange', this.hide);
+    document.removeEventListener('keydown', this.key); document.removeEventListener('visibilitychange', this.hide); this.root.removeEventListener('input', this.begin);
     this.map.onTap = () => {}; this.map.pulse = null; this.map.clearMarks();
   }
 
@@ -103,7 +112,7 @@ export class Quiz {
     const q = this.engine.next();
     if (!q) return this.finish();
     const { map } = this;
-    Object.assign(this, { q, phase: 'load', typed: '', given: null, result: null, said: null, options: null, on: null, typo: false, country: null, heard: false });
+    Object.assign(this, { q, phase: 'load', given: null, result: null, said: null, options: null, on: null, typo: false, country: null, heard: false, thought: null, draft: null });
     if (q.topic.flag) await loadFlags(q.topic.flag);
     if (!(await this.prepare())) return;
     if (q.form === 'pick' || q.form === 'choose') this.options = this.choices(q);
@@ -112,7 +121,24 @@ export class Quiz {
     this.render();
     this.show();
     this.root.querySelector('input')?.focus({ preventScroll: true });
-    this.t0 = performance.now() + (map.flight ?? 0); this.away = 0; map.moved = 0; this.firstKey = 0;
+    this.t0 = performance.now() + (map.flight ?? 0); this.away = 0; map.moved = 0;
+    if (this.stopped) this.stopped = performance.now();
+  }
+
+  /** The clock stands still while the page is hidden and during a pause. */
+  clock() { const now = performance.now(); if (document.hidden || this.paused) this.stopped ||= now; else if (this.stopped) { this.away += now - this.stopped; this.stopped = 0; } }
+
+  /** How long the question has been thought about, in ms: without breaks, and without the time in which the map was moved. */
+  thinking() { return Math.max(1, performance.now() - this.t0 - this.map.moved - this.away - (this.stopped ? performance.now() - this.stopped : 0)); }
+
+  /** Covers everything, or goes on where it was. */
+  pause() {
+    if (this.closed || this.phase === 'load') return;
+    this.paused = !this.paused; this.clock(); this.back = performance.now();
+    if (this.paused) { this.draft = this.root.querySelector('.answer input')?.value; clearTimeout(this.timer); hush(); this.map.pulse = null; this.render(); return this.root.querySelector('.pause button').focus({ preventScroll: true }); }
+    if (this.phase === 'right') return this.next();
+    if (this.phase === 'mixup') this.contrast(); else this.render();
+    (this.root.querySelector('.answer input') ?? this.root.querySelector('[data-do=pause]')).focus({ preventScroll: true });
   }
 
   /** Loads the map or the globe for the question and marks what is asked. */
@@ -209,6 +235,7 @@ export class Quiz {
 
   tapped(x, y) {
     const { q, phase } = this;
+    if (performance.now() - this.back < 400) return; // the second half of a double click on "Go on"
     if (phase === 'right') return this.next();
     if (phase === 'wrong' && this.hit(x, y) === q.item) return this.go();
     if (phase !== 'ask' || q.form !== 'tap') return;
@@ -219,15 +246,14 @@ export class Quiz {
   }
 
   /** The time since the last question began; a long break counts as a minute. */
-  spend(now) { const ms = Math.max(0, Math.min(now - this.last - this.away, 60000)); this.engine.addTime(ms); countTime(ms, this.mode, this.q.topic.id); }
+  spend(now) { const ms = Math.max(0, Math.min((this.stopped || now) - this.last - this.away, 60000)); this.engine.addTime(ms); countTime(ms, this.mode, this.q.topic.id); }
 
   tell(text) { const e = this.root.querySelector('.tell'); if (e) { e.textContent = text; e.hidden = false; } }
 
   answer(right, given = null) {
     const { q, map } = this;
-    const end = this.firstKey || performance.now();
     this.given = given;
-    this.result = this.engine.answer({ right, ms: Math.max(1, end - this.t0 - map.moved - this.away), given });
+    this.result = this.engine.answer({ right, ms: this.thought ?? this.thinking(), given });
     countAnswer(this.result, this.mode, q.topic.id); save();
     if (this.mode === 'test') return this.next();
     this.phase = right ? 'right' : 'wrong';
@@ -237,7 +263,7 @@ export class Quiz {
     if (right) {
       if (navigator.vibrate && touch()) navigator.vibrate(12);
       const note = this.result.known && q.topic.id === 'cap' && thing(q.topic, q.item).note;
-      this.timer = setTimeout(async () => { await talk; if (this.q === q && this.phase === 'right' && !this.closed) this.next(); }, note ? 3200 : this.typo ? 2200 : q.topic.only === 'name' && typing() ? 1800 : q.form !== 'tap' ? DIRECT + 350 : DIRECT);
+      this.timer = setTimeout(async () => { await talk; if (this.q === q && this.phase === 'right' && !this.closed && !this.paused) this.next(); }, note ? 3200 : this.typo ? 2200 : q.topic.only === 'name' && typing() ? 1800 : q.form !== 'tap' ? DIRECT + 350 : DIRECT);
     } else if (q.form !== 'pick' || map.view) {
       // make sure that the right place is in sight and not behind the panel
       const a = anchorOf(map, q.topic, q.item);
@@ -334,7 +360,8 @@ export class Quiz {
 
   act(what, value) {
     if (what === 'quit') return this.finish(true);
-    if (what === 'zoom') return value === 'fit' ? this.map.fit(this.map.lastFrame) : this.map.zoom(value === 'in' ? 1.6 : 1 / 1.6);
+    if (what === 'pause') return this.pause();
+    if (what === 'zoom') return this.map.step(value);
     if (what === 'globe') return this.change();
     if (what === 'show') return this.phase === 'ask' && this.answer(false);
     if (what === 'check') return this.phase === 'ask' && this.submit();
@@ -345,7 +372,7 @@ export class Quiz {
       const b = this.root.querySelector('[data-do=check]'); b.textContent = this.checkText(); b.disabled = !this.on.size && !this.q.topic.none;
       return;
     }
-    if (what === 'reveal') { if (this.phase === 'ask') { this.firstKey = performance.now(); this.phase = 'revealed'; this.render(); this.readOut(); } return; }
+    if (what === 'reveal') { if (this.phase === 'ask') { this.thought = this.thinking(); this.phase = 'revealed'; this.render(); this.readOut(); } return; }
     if (what === 'say') return speak(value);
     if (what === 'knew') return this.phase === 'revealed' && this.answer(value === '1');
     if (what === 'pick') return this.phase === 'ask' && this.answer(value === this.q.item, value === this.q.item ? null : value);
@@ -355,9 +382,12 @@ export class Quiz {
 
   onKey(e) {
     const field = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA', enter = e.key === 'Enter', space = e.key === ' ';
+    if (e.repeat && (/^(Enter|Escape|Pause)$/.test(e.key) || (!field && /^[ 1-4]$/.test(e.key)))) return e.preventDefault(); // a key held down too long must not answer the next question as well
+    if (e.key === 'Pause' || (this.paused && (e.key === 'Escape' || ((enter || space) && !e.target.closest?.('.bar button'))))) { e.preventDefault(); return this.pause(); }
+    if (this.paused) return;
     if (e.key === 'Escape') return this.finish(true);
     if (field && e.target.classList.contains('hook')) return;
-    if (field && this.phase === 'ask') { if (!this.firstKey && e.key.length === 1) this.firstKey = performance.now(); if (enter) { e.preventDefault(); this.submit(); } return; }
+    if (field && this.phase === 'ask') { if (enter) { e.preventDefault(); this.submit(); } return; }
     if (!enter && !space && !/^[1-4]$/.test(e.key)) return;
     if (this.phase === 'ask' && this.q.form === 'multi') { // space switches the marked name, Enter checks
       if (space) return;
@@ -380,7 +410,9 @@ export class Quiz {
 
   render() {
     if (this.closed) return;
-    const { q } = this, t = q.topic, kept = this.root.querySelector('.answer input')?.value ?? '';
+    const { q } = this, t = q.topic, kept = this.root.querySelector('.answer input')?.value ?? this.draft ?? '';
+    if (this.paused) { this.root.innerHTML = `<div class="quiz is-paused"><div class="top">${this.bar()}</div>${pauseScreen()}</div>`; return; }
+    this.draft = null;
     this.root.innerHTML = `<div class="quiz is-${this.phase}">
       <div class="top">${this.bar()}
       ${this.phase === 'mixup' ? '' : `<div class="ask ${t.flag && q.form !== 'pick' ? 'withflag' : ''} ${globeKey(t) ? 'views' : ''}">${this.question()}${viewButton(t)}</div>`}</div>
@@ -399,7 +431,7 @@ export class Quiz {
       const left = Math.ceil(e.timeLeft() / 60000);
       text = left > 0 ? tr(`${left} min left`, `noch ${left} min`) : tr(`Finishing ${e.unfinished()}`, `Noch ${e.unfinished()} fertig machen`);
     } else if (this.mode === 'test') { part = e.i / e.list.length; text = `${Math.min(e.i + 1, e.list.length)} / ${e.list.length}`; } else text = tr(`${e.right} right, ${e.wrong} wrong`, `${e.right} richtig, ${e.wrong} falsch`);
-    return `<div class="bar"><button class="round" data-do="quit" aria-label="${tr('End', 'Beenden')}">${icon('x')}</button><div class="track"><i style="width:${(part * 100).toFixed(1)}%"></i></div><span class="left">${text}</span>${langSwitch()}</div>${this.mode === 'learn' ? this.sum() : ''}`;
+    return `<div class="bar"><button class="round" data-do="quit" aria-label="${tr('End', 'Beenden')}">${icon('x')}</button><div class="track"><i style="width:${(part * 100).toFixed(1)}%"></i></div><span class="left">${text}</span>${this.paused ? '' : pauseButton()}${langSwitch()}</div>${this.mode === 'learn' ? this.sum() : ''}`;
   }
 
   /** The second bar: how much of everything that is being learned is known by now. */

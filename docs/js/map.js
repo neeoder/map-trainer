@@ -7,6 +7,7 @@ import * as globe from './globe.js';
 const TINY = 13; // countries smaller than this on screen get a ring that is easy to hit
 const TOUCH = 21; // how far from the middle of such a ring a tap still counts
 const SPARE = 0.25; // while the map moves, its picture is this much larger than the screen on every side
+const LONG = 96; // names wider than this are put into two lines
 
 const decode = (d) => {
   const pts = new Float32Array(d.length);
@@ -20,6 +21,8 @@ const bounds = (rings) => {
   return b;
 };
 const areaOf = (r) => { let a = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) a += r[j] * r[i + 1] - r[i] * r[j + 1]; return Math.abs(a / 2); };
+/** The box around the main pieces of a shape, without small islands far away. */
+export function mainBox(s) { const sizes = s.closed ? s.rings.map(areaOf) : [], least = Math.max(0, ...sizes) * 0.2; return bounds(s.closed ? s.rings.filter((_, i) => sizes[i] >= least) : s.rings); }
 const inRing = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if (r[i + 1] > y !== r[j + 1] > y && x < ((r[j] - r[i]) * (y - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
 const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay; const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(px - ax - t * dx, py - ay - t * dy); };
 
@@ -48,6 +51,10 @@ export class MapView {
     this.marks = []; // { x, y, color, r } drawn on top
     this.labels = []; // { x, y, text, color, side }
     this.dots = null; // [{ id, x, y, color }]
+    this.names = null; // names of many places at once, see renderNames()
+    this.written = []; // [{ id, spot }], the names that found room
+    this.covers = []; // [x, y, w, h] of what lies on the map and must not cover a name
+    this.ink = new Map(); // names as small pictures
     this.quiet = false; // no rings around tiny countries
     this.asked = null; // Set of ids that can be asked for: only they get rings
     this.colors = {};
@@ -56,6 +63,7 @@ export class MapView {
     this.going = 0; // when the map last moved, by hand or by itself
     this.moved = 0; // how long the map was moved, so that it doesn't count as thinking time
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
+    document.fonts?.addEventListener?.('loadingdone', () => { this.ink.clear(); this.draw(); });
     this.listen();
     this.resize();
   }
@@ -86,7 +94,7 @@ export class MapView {
     return true;
   }
 
-  clearMarks() { this.paint.clear(); this.marks = []; this.labels = []; this.lit = null; }
+  clearMarks() { this.paint.clear(); this.marks = []; this.labels = []; this.lit = null; this.names = null; this.left = -1; this.written = []; }
 
   /** All places of a topic are highlighted: also draws the borders between them where the map has none of its own. `split` tells
       which place a part of the map belongs to (continents and regions), `id` stands for that division. */
@@ -167,6 +175,9 @@ export class MapView {
     const [nx, ny] = this.toMap(px, py);
     this.cam.x += mx - nx; this.cam.y += my - ny; this.clamp(); this.draw();
   }
+
+  /** The buttons at the edge of the map: closer, further away, back to the whole section. */
+  step(v) { if (v === 'fit') return this.fit(this.lastFrame); this.zoom(v === 'in' ? 1.6 : 1 / 1.6); this.touched(); }
 
   /** On the globe with a third value: how much the place faces the viewer, below 0 on the far side. */
   toScreen(x, y) { if (this.view?.globe) return globe.toScreen(this, [x, y]); const f = this.free(); return [f.x + f.w / 2 + (x - this.cam.x) * this.cam.k, f.y + f.h / 2 + (y - this.cam.y) * this.cam.k]; }
@@ -295,10 +306,10 @@ export class MapView {
 
   hitLayer(x, y, k, wanted) {
     const L = this.layer;
-    if (L.type === 'dots') { let b = null, off = 99; for (const p of L.items) { const d = Math.hypot(p.x - x, p.y - y) * k; if (p.id === wanted) off = d; if (d < 26 && (!b || d < b.d)) b = { id: p.id, d }; } return off < 10 && off <= b.d + 4 ? wanted : b?.id ?? null; }
-    if (L.type === 'line') { let b = null; for (const s of L.shapes) { const d = nearest(s, x, y, 22 / k) * k - (s.id === wanted ? 4 : 0); if (d < 18 && (!b || d < b.d)) b = { id: s.id, d }; } return b?.id ?? null; }
+    if (L.type === 'dots') { let b = null, off = 99; for (const p of this.view.globe ? L.items.map((d) => { const [x, y, facing] = this.toScreen(d.x, d.y); return { id: d.id, x: facing > 0.05 ? x : 1e9, y }; }) : L.items) { const d = Math.hypot(p.x - x, p.y - y) * k; if (p.id === wanted) off = d; if (d < 26 && (!b || d < b.d)) b = { id: p.id, d }; } return off < 10 && off <= b.d + 4 ? wanted : b?.id ?? null; }
+    if (L.type === 'line') { let b = null; for (const s of this.view.globe ? globe.spreadLayer(this) : L.shapes) { const d = nearest(s, x, y, 22 / k) * k - (s.id === wanted ? 4 : 0); if (d < 18 && (!b || d < b.d)) b = { id: s.id, d }; } return b?.id ?? null; }
     // areas may overlap: the smaller one wins, the wanted one always; beside them the nearest one counts. `also`: seas that can be counted to the wanted ocean as well
-    const all = this.view.globe ? globe.spreadSeas(this) : [...L.shapes, ...(L.extra ?? [])], shapes = all.filter((s) => !s.also), mine = wanted ? all.filter((s) => s.id === wanted) : [], small = (s) => Math.sqrt(s.area) * k < 30;
+    const all = this.view.globe ? globe.spreadLayer(this) : [...L.shapes, ...(L.extra ?? [])], shapes = all.filter((s) => !s.also), mine = wanted ? all.filter((s) => s.id === wanted) : [], small = (s) => Math.sqrt(s.area) * k < 30;
     let b = null;
     if (mine.some((s) => contains(s, x, y))) return wanted;
     for (const s of shapes) if ((!b || s.area < b.area) && contains(s, x, y)) b = s;
@@ -388,31 +399,105 @@ export class MapView {
     if (this.view.globe) globe.draw(this); else this.scene();
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.lineJoin = 'round';
-    for (const s of this.rings()) {
+    const last = (list) => { const own = (s) => !!this.paint.get(s.id)?.line; return [...list.filter((s) => !own(s)), ...list.filter(own)]; }; // the place that matters lies on top of its neighbours
+    const taken = [], rings = [], keep = (x, y, r, to = taken) => to.push([x - r, y - r, 2 * r, 2 * r]); // here no name can stand; on a ring only if there is no other room
+    for (const s of last(this.rings())) {
       const a = this.anchor(s.id); if (!a) continue;
       const [x, y, facing = 1] = this.toScreen(...a), p = this.paint.get(s.id); if (facing < 0.05) continue;
-      this.ring(x, y, p, 8);
+      this.ring(x, y, p, 8); keep(x, y, 8, rings);
     }
     if (this.lit && !this.rings().length) for (const s of this.shapes) { // everything is highlighted, but no rings on the whole world: small dots show where the smallest places are
       const p = this.paint.get(s.id); if (!p || Math.sqrt(s.area) * cam.k > 4) continue;
       const a = this.anchor(s.id), [x, y, facing = 1] = a ? this.toScreen(...a) : [0, 0, 0]; if (facing < 0.05) continue;
       g.beginPath(); g.arc(x, y, 3, 0, 7); g.fillStyle = p.fill; g.fill(); g.strokeStyle = c.border; g.lineWidth = 1; g.stroke();
     }
-    if (this.layer?.type === 'area') for (const s of this.layer.shapes) { // coloured, but too small to see
+    if (this.layer?.type === 'area') for (const s of last(this.layer.shapes)) { // coloured, but too small to see
       const p = this.paint.get(s.id); if (!p || Math.sqrt(s.area) * cam.k > 12) continue;
       const [x, y, facing = 1] = this.toScreen(...middle(s));
-      if (facing > 0.05) this.ring(x, y, p, 7);
+      if (facing > 0.05) { this.ring(x, y, p, 7); keep(x, y, 7, rings); }
     }
+    if (this.names && this.layer?.type === 'line') for (const s of this.layer.shapes) if (this.paint.get(s.id)?.line) for (const p of along(this, s)) { const [x, y, facing = 1] = this.toScreen(...p); if (facing > 0.05) keep(x, y, 4); }
     const dots = this.layer?.type === 'dots' ? this.layer.items : this.dots;
-    if (dots) for (const d of dots) {
+    if (dots) for (const d of last(dots)) {
       const p = this.paint.get(d.id), own = p?.line && p.line !== p.fill;
       const [x, y, facing = 1] = this.toScreen(d.x, d.y); if (facing < 0.05 || x < -9 || y < -9 || x > this.w + 9 || y > this.h + 9) continue;
-      g.beginPath(); g.arc(x, y, !p ? 4.5 : this.lit && !p.line ? 5.5 : 7.5, 0, 7); g.fillStyle = p?.fill ?? c.dot; g.fill(); g.strokeStyle = own ? p.line : c.border; g.lineWidth = own ? 3 : 1.2; g.stroke();
+      g.beginPath(); g.arc(x, y, !p ? 4.5 : this.lit && !p.line ? 5.5 : 7.5, 0, 7); g.fillStyle = p?.fill ?? c.dot; g.fill(); g.strokeStyle = own ? p.line : c.border; g.lineWidth = own ? 3 : 1.2; g.stroke(); keep(x, y, 6);
     }
-    for (const m of this.marks) { const [x, y, facing = 1] = this.toScreen(m.x, m.y); if (facing < 0.05) continue; g.beginPath(); g.arc(x, y, m.r ?? 4.5, 0, 7); g.fillStyle = m.color; g.fill(); g.strokeStyle = c.border; g.lineWidth = m.r ? 1 : 2; g.stroke(); }
+    for (const m of this.marks) { const [x, y, facing = 1] = this.toScreen(m.x, m.y); if (facing < 0.05) continue; g.beginPath(); g.arc(x, y, m.r ?? 4.5, 0, 7); g.fillStyle = m.color; g.fill(); g.strokeStyle = c.border; g.lineWidth = m.r ? 1 : 2; g.stroke(); keep(x, y, m.r ?? 5); }
     if (this.pulse) this.glow();
+    for (const l of this.labels) { const [x, y, facing = 1] = this.toScreen(l.x, l.y); if (facing > 0.05) keep(x, y, 11); } // what was tapped stays in sight
     this.placed = [];
-    for (const l of this.labels) this.label(l);
+    const tags = this.labels.map((l) => this.label(l)); // first where they stand, so that the names leave room for them
+    if (this.names) this.renderNames([...this.placed, ...this.covers, ...taken], rings);
+    for (const draw of tags) draw?.();
+  }
+
+  /** Writes as many names on the map as there is room for; none covers another one, or a dot. `names`: [{ id, at, size, gap, forms }], the important ones first.
+      `at`: one or more places where the name can stand, the best one first. `size`: of the place, in map units: on a small one the name stands beside it.
+      `gap`: it always stands beside it, this far away. `forms`: [{ text or flag, sub }], if there is no room for the first one, the next one. */
+  renderNames(taken, rings) {
+    const { g, dpr, cam: { k } } = this, f = { ...this.free(), h: this.h - this.inset.top }, px = this.w > 1000 ? 14.5 : 13; // beside a panel at the bottom there is room as well; the panel itself is one of `covers`
+    const open = ([x, y, w, h], from) => !from.some((b) => x < b[0] + b[2] && b[0] < x + w && y < b[1] + b[3] && b[1] < y + h);
+    let left = 0;
+    this.written = [];
+    for (const n of this.names) {
+      const at = n.at.map((p) => this.toScreen(...p)).filter(([x, y, facing = 1]) => facing > 0.25 && x > f.x && y > f.y && x < f.x + f.w && y < f.y + f.h && open([x, y, 0, 0], this.covers));
+      if (!at.length) continue;
+      const r = n.gap ?? (n.size * k < 26 ? 10 : 0);
+      let spot = null;
+      for (const form of n.forms) {
+        const { w, h, own } = this.write(form, px, n.size * k > 150 ? 2.7 : 1.6); // a flag gets larger if there is room for it in the country itself
+        const a = r + w / 2, b = r + h / 2, o = r * 0.6;
+        const ways = r ? [[a, 0], [-a, 0], [0, b], [0, -b], [o + w / 2, o + h / 2], [o + w / 2, -o - h / 2], [-o - w / 2, o + h / 2], [-o - w / 2, -o - h / 2]] : [[0, 0], [0, h * 0.7], [0, -h * 0.7]];
+        let second = null;
+        search: for (const [x, y] of at) for (const [dx, dy] of ways) {
+          const s = [x + dx - w / 2, y + dy - h / 2, w, h];
+          if (s[0] < f.x || s[1] < f.y || s[0] + w > f.x + f.w || s[1] + h > f.y + f.h || !open(s, taken)) continue;
+          if (open(s, rings)) { spot = s; break search; }
+          second ??= s;
+        }
+        spot ??= second;
+        if (spot) { taken.push(spot); this.written.push({ id: n.id, spot }); g.drawImage(own, Math.round(spot[0] * dpr) / dpr, Math.round(spot[1] * dpr) / dpr, w, h); break; }
+      }
+      if (!spot) left++;
+    }
+    if (left !== this.left) { this.left = left; clearTimeout(this.telling); this.telling = setTimeout(() => this.onNames?.(this.left), 150); } // how many found no room
+  }
+
+  /** The name whose text is at this screen position. */
+  nameAt(x, y) { return this.written.find(({ spot: [a, b, w, h] }) => x >= a - 2 && x <= a + w + 2 && y >= b - 4 && y <= b + h + 4)?.id; }
+
+  /** A name as a small picture, { own, w, h }: that is drawn much faster than text while the map moves. */
+  write({ text, sub, flag }, px, much) {
+    const { colors: c, dpr } = this, key = [px, dpr, text, sub, flag && flag.id + much].join('|'), have = this.ink.get(key);
+    if (have) return have;
+    const own = document.createElement('canvas'), g = own.getContext('2d'), lines = [], wide = (t) => g.measureText(t).width;
+    for (const [t, font, height, soft] of [[text, `600 ${px}px Geist, system-ui, sans-serif`, px + 2.5], [sub, `500 ${px - 1.5}px Geist, system-ui, sans-serif`, px + 0.5, true]]) {
+      if (!t) continue;
+      g.font = font;
+      const cuts = wide(t) > LONG ? [...t.matchAll(/ |-(?=\p{L})/gu)].map((m) => [t.slice(0, m.index + (m[0] === '-')), t.slice(m.index + 1)]) : [], longer = (q) => Math.max(...q.map(wide));
+      for (const l of cuts.length ? cuts.reduce((a, b) => (longer(b) < longer(a) ? b : a)) : [t]) lines.push([l, font, height, soft, wide(l)]);
+    }
+    const fh = Math.round(px * much), pic = flag && [Math.round(Math.min(fh * flag.ratio, fh * 1.9)), Math.round(Math.min(fh, (fh * 1.9) / flag.ratio))];
+    const w = Math.ceil(Math.max(pic ? pic[0] : 0, ...lines.map((l) => l[4]))) + 4, h = Math.ceil((pic ? pic[1] + 3 : 0) + lines.reduce((a, l) => a + l[2], 0)) + 2, made = { own, w, h };
+    own.width = Math.ceil(w * dpr); own.height = Math.ceil(h * dpr);
+    g.scale(own.width / w, own.height / h); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.strokeStyle = c.edge; g.lineWidth = 3.5;
+    let top = 1;
+    if (pic) {
+      const [fw, fh] = pic, img = new Image(), x = (w - fw) / 2;
+      g.fillStyle = c.border; g.fillRect(x - 1, top, fw + 2, fh + 2);
+      img.onload = () => { g.drawImage(img, x, 2, fw, fh); this.draw(); };
+      img.src = flag.url;
+      top += fh + 3;
+    }
+    for (const [t, font, height, soft] of lines) {
+      g.font = font; g.fillStyle = soft ? c.soft : c.text;
+      g.strokeText(t, w / 2, top + height / 2); g.fillText(t, w / 2, top + height / 2);
+      top += height;
+    }
+    if (this.ink.size > 600) this.ink.clear();
+    this.ink.set(key, made);
+    return made;
   }
 
   /** Around a place that is too small to see. */
@@ -451,14 +536,14 @@ export class MapView {
       const p = paint.get(s.id);
       if (!visible(s) || (!p && L.under)) continue;
       g.globalAlpha = !p?.fill || (lit && (L.under || p.line)) ? 1 : L.under ? 0.85 : 0.75; g.fillStyle = p?.fill ?? (L.tone === 'water' ? c.river : c.relief); g.fill(s.path, 'evenodd'); g.globalAlpha = 1;
-      if (Math.sqrt(s.area) < 16 * px && (p || !L.under)) { g.strokeStyle = g.fillStyle; g.lineWidth = 4 * px; g.stroke(s.path); }
+      if (Math.sqrt(s.area) < 16 * px && (p || !L.under)) { g.strokeStyle = g.fillStyle; g.lineWidth = 4 * px; g.stroke(s.edge ?? s.path); }
       const line = !L.under && ((p?.line !== p?.fill && p?.line) || (lit && p && c.accent));
-      if (line) { g.strokeStyle = line; g.lineWidth = (p.line ? 2.4 : 1.2) * px; g.stroke(s.path); }
+      if (line) { g.strokeStyle = line; g.lineWidth = (p.line ? 2.4 : 1.2) * px; g.stroke(s.edge ?? s.path); }
     }
     if (lit && L.open) { g.strokeStyle = c.seam; g.lineWidth = 1.6 * px; g.lineCap = 'round'; g.stroke(L.open); }
   }
 
-  /** Above the place, below it, or moved sideways, wherever no other label is. `soft`: left out if there is no room. */
+  /** Above the place, below it, or moved sideways, wherever no other label is. `soft`: left out if there is no room. Returns what draws it. */
   label({ x, y, text, color, big, soft }) {
     const { g, colors: c } = this, [sx, sy, facing = 1] = this.toScreen(x, y), f = this.free();
     if (facing < 0.05) return;
@@ -471,9 +556,20 @@ export class MapView {
     if (!spot) return;
     const [lx, ly] = spot;
     this.placed.push([lx, ly, w, h]);
-    g.beginPath(); g.roundRect(lx, ly, w, h, 8); g.fillStyle = c.tag; g.fill(); g.strokeStyle = color; g.lineWidth = 1.5; g.stroke();
-    g.fillStyle = color; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(text, lx + 9, ly + h / 2 + 0.5);
+    return () => {
+      g.beginPath(); g.roundRect(lx, ly, w, h, 8); g.fillStyle = c.tag; g.fill(); g.strokeStyle = color; g.lineWidth = 1.5; g.stroke();
+      g.font = `600 ${big ? 16 : 14}px Geist, system-ui, sans-serif`; g.fillStyle = color; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(text, lx + 9, ly + h / 2 + 0.5);
+    };
   }
+}
+
+/** Places along a river where its name can stand, from the middle outwards, then on its longer branches. Also finds out how `long` it is. */
+export function along(map, s) {
+  if (s.along) return s.along;
+  const lines = (map.view.globe ? globe.linesOf(map, s) : s.rings.map((r) => Array.from({ length: r.length / 2 }, (_, i) => [r[2 * i], r[2 * i + 1]]))).sort((a, b) => b.length - a.length);
+  const at = (l, t) => l[Math.min(l.length - 1, Math.round(l.length * t))];
+  s.long = lines.reduce((sum, l) => sum + l.reduce((a, p, i) => (i ? a + map.apart(l[i - 1], p) : 0), 0), 0);
+  return (s.along = [middle(s), ...[0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9].map((t) => at(lines[0], t)), ...lines.slice(1).filter((l) => l.length > lines[0].length / 8).flatMap((l) => [0.5, 0.25, 0.75].map((t) => at(l, t)))]);
 }
 
 /** The borders between parts of the map that belong to different places, one line for each border. */

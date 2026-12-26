@@ -3,6 +3,8 @@
 //   await P.everything('de')              every place of every topic: once missed, once named right
 //   await P.learn({ minutes: 30 })        one sitting of Learn from the first page to the summary
 //   await P.finalTest('place', 'sa')      the final test of a region
+//   await P.pages('de')                   every page, and Look around for every topic and section
+//   await P.finds('de')                   looks up every place in the search of Look around
 // Overwrites the progress that is stored for this address.
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -16,9 +18,10 @@ export const later = (ms) => { skew += ms; };
 let lines = 0; // how many lines about directions were compared on the globe
 
 const { store, save, reset } = await import('/js/store.js');
-const { apart } = await import('/js/globe.js');
+const { apart, outlineOf } = await import('/js/globe.js');
 const { answerOf, name, thing, ui, pairText } = await import('/js/data.js');
-const { anchorOf, partsOf, beside, onGlobe, globeKey } = await import('/js/quiz.js');
+const { anchorOf, partsOf, beside, onGlobe, globeKey, anywhere } = await import('/js/quiz.js');
+const { search } = await import('/js/search.js');
 const { difference, known } = await import('/js/hints.js');
 export const problems = [];
 const errors = []; addEventListener('error', (e) => errors.push(e.message)); addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
@@ -51,10 +54,27 @@ export function shows([x, y], color, reach = 5) {
 /** Whether a tiny place has the ring that marks it. */
 const ringed = ([x, y], color) => [...Array(12)].filter((_, i) => shows([x + 10 * Math.cos((i * Math.PI) / 6), y + 10 * Math.sin((i * Math.PI) / 6)], color, 1.5)).length > 8;
 /** Whether the outline of an area on the map is drawn in a colour: most of what can be seen of it has to show it. */
-function outlined(id, color) {
-  const { map } = trainer, f = map.free(), all = map.layer.shapes.filter((s) => s.id === id).flatMap((s) => s.rings ?? []).flatMap((r) => { const p = []; for (let i = 0; i < r.length; i += 2) p.push(map.toScreen(r[i], r[i + 1])); return p; });
+function outlined(id, color, most = 0.6) {
+  const { map } = trainer, f = map.free(), all = map.view.globe ? outlineOf(map, [id]).map((p) => map.toScreen(...p)).filter((p) => p[2] > 0.1) : map.layer.shapes.filter((s) => s.id === id).flatMap((s) => s.rings ?? []).flatMap((r) => { const p = []; for (let i = 0; i < r.length; i += 2) p.push(map.toScreen(r[i], r[i + 1])); return p; });
   const seen = all.filter(([x, y]) => x > f.x + 4 && x < f.x + f.w - 4 && y > f.y + 4 && y < f.y + f.h - 4), some = seen.filter((_, i) => i % Math.ceil(seen.length / 40) === 0);
-  return some.length > 0 && some.filter((p) => shows(p, color, 2)).length > some.length * 0.6;
+  return some.length > 0 && some.filter((p) => shows(p, color, 2)).length > some.length * most;
+}
+let written = 0; // names that stood on the map and were checked
+/** The names on the map while everything is highlighted: in the free part, none on another one or on the label, each one at its place, none forgotten. */
+function names(st) {
+  const { map } = trainer; map.render(); if (!map.names) return bad('no names on the map');
+  const f = map.free(), covers = ['#card', '.zoom', '.tabs', '.tools'].map((s) => $(s)?.getBoundingClientRect()).filter((r) => r?.width).map((r) => [r.x, r.y, r.width, r.height]);
+  const meet = (a, b) => a[0] < b[0] + b[2] - 0.01 && b[0] < a[0] + a[2] - 0.01 && a[1] < b[1] + b[3] - 0.01 && b[1] < a[1] + a[3] - 0.01, tapped = map.labels.length && $('#card .sol') ? 1 : 0;
+  map.written.forEach(({ id, spot: s }, i) => {
+    written++;
+    if (s[0] < f.x - 0.01 || s[1] < f.y - 0.01 || s[0] + s[2] > innerWidth + 0.01 || s[1] + s[3] > innerHeight + 0.01) bad(`the name of ${id} leaves the map`);
+    if (covers.some((r) => meet(s, r))) bad(`the name of ${id} lies under a button or the card`);
+    for (const o of map.written.slice(i + 1)) if (meet(s, o.spot)) bad(`the names of ${id} and ${o.id} overlap`);
+    for (const o of map.placed) if (meet(s, o)) bad(`the name of ${id} lies on the label`);
+    const far = Math.min(...map.names.find((n) => n.id === id).at.map((p) => { const [x, y, facing = 1] = map.toScreen(...p); return facing < 0 ? 999 : Math.hypot(Math.max(s[0] - x, 0, x - s[0] - s[2]), Math.max(s[1] - y, 0, y - s[1] - s[3])); }));
+    if (far > 20) bad(`the name of ${id} stands ${Math.round(far)} px away from its place`);
+  });
+  const all = st.items.filter((i) => anchorOf(map, st, i)).length; if (Math.abs(all - map.names.length - tapped) > (tapped ? 1 : 0)) bad(`${map.names.length} names for ${all} places`);
 }
 const press = (sel) => { const b = $(sel); if (!b) return bad(`no button ${sel}`); b.click(); return true; };
 const key = (e, k) => e.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
@@ -90,7 +110,7 @@ export function answer(right) {
   look();
   if (quiz.phase === 'mixup') { press('[data-do=go]'); return 'mixup'; }
   if (q.form === 'tap') {
-    if (onGlobe(t) && (t.kind === 'cont' || (t.under && t.group.get(q.item).view === 'world'))) turnTo(anchorOf(map, t, q.item));
+    if (onGlobe(t) && anywhere(t, q.item)) turnTo(anchorOf(map, t, q.item));
     if (!!map.view.globe !== onGlobe(t)) bad('the wrong kind of map');
     if (!sight(at())) bad('the place is not in sight');
     if (right) tap(t.kind === 'set' ? map.toScreen(...map.anchor(t.things[q.item].set[0])) : at()); // the middle of a region may lie outside of it
@@ -145,9 +165,9 @@ const start = async (id, form, items) => { // practice, but with a fixed list of
   await quiz.next();
 };
 
-/** `globe`: also the seas and the countries on the globe. The continents are there anyway. */
+/** `globe`: also the seas, the rivers and the like, and the countries on the globe. The continents are there anyway. */
 export async function everything(lang, { only = null, naming = 'type', globe = false } = {}) {
-  Object.assign(store, { lang, naming, voice: false, globe: { cont: true, other: globe, sea: globe } }); ui.lang = lang; save();
+  Object.assign(store, { lang, naming, voice: false, globe: { cont: true, other: globe, sea: globe, land: globe } }); ui.lang = lang; save();
   const t0 = perf(); let n = 0; const inside = [];
   for (const t of trainer.topics) {
     if (only && !only.includes(t.id)) continue;
@@ -215,9 +235,9 @@ export async function finalTest(id, region = 'all', { skill = 0.8, lang = 'de' }
 /** Every page, and "Look around" for every topic and section: is the map section centred, and does a tap show its card? Also the button for the globe
     and the switch that highlights everything. `globe` and `lit`: how they stand meanwhile. */
 export async function pages(lang, { topics = trainer.topics, globe = false, lit = false } = {}) {
-  Object.assign(store, { lang, lit, globe: { cont: globe, other: globe, sea: globe } }); ui.lang = lang; save();
+  Object.assign(store, { lang, lit, names: true, globe: { cont: globe, other: globe, sea: globe, land: globe } }); ui.lang = lang; save(); written = 0;
   const { map } = trainer, open = async (h, ms = 50) => { location.hash = h; await wait(ms); where = `${lang} ${innerWidth} ${h}`; n++; };
-  let n = 0, taps = 0, hidden = 0;
+  let n = 0, taps = 0, hidden = 0, covered = 0;
   for (const h of ['#stats', '#', '#order', '#settings', '#move', ...topics.map((t) => `#topic/${t.id}`)]) {
     await open(h); look();
     const t = topics.find((x) => h === `#topic/${x.id}`), b = $('.page > .view');
@@ -232,7 +252,8 @@ export async function pages(lang, { topics = trainer.topics, globe = false, lit 
     await open(`#map/${t.id}`, 130);
     if (!!$('.tools .view') !== !!globeKey(t)) bad('the button for the globe is missing, or there without a reason');
     if ($('.tools .view')) for (let i = 0; i < 2; i++) { const was = !!map.view.globe; press('.tools .view'); await wait(130); if (!!map.view.globe === was) bad('the button does not change the map'); look(); }
-    for (let i = 0; i < 2; i++) { const was = !!map.lit; press('[data-do=lit]'); await wait(20); if (!!map.lit === was || !!$('#card .legend') === !was) bad('the switch does not highlight everything'); }
+    for (let i = 0; i < 2; i++) { const was = !!map.lit; press('[data-do=lit]'); await wait(20); if (!!map.lit === was || !!$('#card .legend') === !was || !$('[data-do=names]').hidden === was) bad('the switch does not highlight everything'); }
+    if (lit) for (let i = 0; i < 2; i++) { const was = !!map.names; press('[data-do=names]'); await wait(20); if (!!map.names === was) bad('the switch does not change the names'); }
     const views = $$('[data-change=view] option').map((o) => o.value);
     for (const v of views.length ? views : [null]) {
       if (v) await open(`#map/${t.id}/${v}`, 130);
@@ -243,16 +264,21 @@ export async function pages(lang, { topics = trainer.topics, globe = false, lit 
       if (Math.abs((x0 + x1) / 2 - f.x - f.w / 2) > f.w * 0.08 || Math.abs((y0 + y1) / 2 - f.y - f.h / 2) > f.h * 0.08) bad('the section is not in the middle');
       const st = (t.kind === 'country' && topics.find((x) => x.id === `st-${v}`)) || t, home = map.lastFrame;
       if (lit) for (const i of st.items) if (anchorOf(map, st, i) && !partsOf(map, st, i).every((p) => map.paint.has(p))) bad(`${i} is not highlighted`);
+      if (lit) names(st);
       const spot = (i) => (st.kind === 'set' ? map.anchor(st.things[i].set[0]) : anchorOf(map, st, i)), inside = ([x, y, facing = 1]) => facing > 0.3 && x > f.x + 6 && x < f.x + f.w - 6 && y > f.y + 6 && y < f.y + f.h - 6;
       const seen = st.items.filter((i) => { const a = spot(i); return a && inside(map.toScreen(...a)) && map.hit(...map.toScreen(...a)); });
       for (const i of new Set(seen.length ? [seen[0], seen[seen.length >> 1], seen.at(-1)] : [])) {
         if ($('#card h2, #card .flagrow, #card .sol')) { // close the card of the place before: tap the sea
-          const g = map.free(), sea = [...Array(400)].map((_, k) => [g.x + 8 + ((k % 20) / 19) * (g.w - 16), g.y + 8 + (Math.floor(k / 20) / 19) * (g.h - 16)]).find((p) => !map.hit(...p) && document.elementFromPoint(...p) === $('#stage canvas'));
+          const g = map.free(), sea = [...Array(400)].map((_, k) => [g.x + 8 + ((k % 20) / 19) * (g.w - 16), g.y + 8 + (Math.floor(k / 20) / 19) * (g.h - 16)]).find((p) => !map.nameAt(...p) && !map.hit(...p) && document.elementFromPoint(...p) === $('#stage canvas'));
           if (sea) { tap(sea); if ($('#card .sol')) bad('a tap on the sea does not close the card'); }
           map.fit(home, 0);
         }
         const a = spot(i); if (!inside(map.toScreen(...a)) || document.elementFromPoint(...map.toScreen(...a)) !== $('#stage canvas')) { hidden++; continue; }
+        const who = map.nameAt(...map.toScreen(...a)) ?? map.hit(...map.toScreen(...a)), named = who !== i && map.nameAt(...map.toScreen(...a)); if (named) covered++; // a tap on a name means that place, also on top of another one
         tap(map.toScreen(...a)); await wait(20); taps++; map.render();
+        if (lit) names(st);
+        if (!['set', 'cont'].includes(st.kind) && !$('#card .sol')?.textContent.includes(name(st.things[who]))) bad(`${i}: the card shows "${$('#card .sol')?.textContent}" instead of ${who}`);
+        if (named) { look(); continue; }
         const [x, y, facing = 1] = map.toScreen(...a), g = map.free();
         if (!$('#card b, #card strong, #card h2, #card .name') && !$('#card').innerText.trim()) bad(`${i}: no card`);
         if (facing < 0.05 || x < g.x || x > g.x + g.w || y < g.y || y > g.y + g.h) bad(`${i}: the place is behind the card`);
@@ -261,7 +287,31 @@ export async function pages(lang, { topics = trainer.topics, globe = false, lit 
       }
     }
   }
-  return { pages: n, taps, hidden, problems: problems.length };
+  return { pages: n, taps, hidden, ...(lit && { covered, names: written }), problems: problems.length };
+}
+
+/** Looks up every place by all of its names. Then types the name it has in this language and picks the result: is the place on the map, with its card? */
+export async function finds(lang, { globe = false, only = null } = {}) {
+  Object.assign(store, { lang, lit: false, globe: { cont: globe, other: globe, sea: globe, land: globe } }); ui.lang = lang; save();
+  const { map, finder } = trainer, t0 = perf(), all = trainer.topics.filter((t) => !t.flag && t.part !== 'about' && (!only || only.includes(t.id))).flatMap((t) => t.items.map((i) => [t, i])); let texts = 0, first = 0;
+  for (const [t, i] of all) { const o = answerOf(t, i); for (const text of [o.en, o.de, ...(o.alt ?? [])]) { texts++; where = `${lang} search`; if (!search(text).some((e) => e.t === t && e.item === i)) bad(`"${text}" does not find ${t.id}:${i}`); } }
+  location.hash = '#'; await wait(60); location.hash = '#map/place/europe'; await wait(200);
+  for (const [t, i] of all) {
+    where = `${lang} ${innerWidth} search ${t.id}:${i}`;
+    press('.tools [data-do=search]'); const e = $('#find'); if (document.activeElement !== e) bad('the field is not ready for typing');
+    e.value = name(answerOf(t, i)); e.dispatchEvent(new Event('input', { bubbles: true })); look();
+    const nth = finder.hits.findIndex((h) => h.t === t && h.item === i); if (nth < 0) { finder.close(); continue; } if (!nth) first++;
+    press(`#hit-${nth}`); if (finder.open) bad('the search stays open');
+    for (let k = 0; k < 60 && !$('#card .sol')?.textContent.includes(name(t.things[i])); k++) await wait(4);
+    if (!$('#card .sol')?.textContent.includes(name(t.things[i]))) { bad('no card for the place that was found'); continue; }
+    map.render(); look();
+    const st = trainer.topics.find((x) => `#map/${x.id}/` === location.hash.slice(0, x.id.length + 6)), a = t.capital ? map.view.dots[i] : anchorOf(map, t, i), [x, y, facing = 1] = map.toScreen(...a), f = map.free();
+    if (!st) bad(`strange address ${location.hash}`);
+    if (facing < 0.3 || x < f.x || y < f.y || x > f.x + f.w || y > f.y + f.h) bad('the place that was found is not in sight');
+    if (map.placed.length !== 1) bad('the place that was found has no label');
+    if (t.layer && !shows([x, y], map.colors.accent, t.kind === 'dots' ? 9 : 5) && !ringed([x, y], map.colors.accent) && !outlined(i, map.colors.accent, 0.3)) bad('the place that was found is not in colour'); // its label may cover some of it
+  }
+  return { places: all.length, texts, first, seconds: Math.round((perf() - t0) / 1000), problems: problems.length };
 }
 export const wipe = () => { reset(); Object.assign(store, { on: {} }); save(); };
 /** Invents the last days, to look at the statistics. */

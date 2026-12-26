@@ -92,15 +92,23 @@ const urls = new Map();
 const flagData = {}, flagFiles = new Set();
 /** `file`: "flags" for the countries, "flags-DE" and "flags-US" for the states. */
 export const loadFlags = async (file = 'flags') => { if (flagFiles.has(file)) return; Object.assign(flagData, await keep(`data/${file}.json`)); flagFiles.add(file); };
+/** Address and proportions (width / height) of a flag. */
+export function flagFile(id) {
+  if (!flagData[id]) return null;
+  if (!urls.has(id)) {
+    const own = Array.isArray(flagData[id]) && flagData[id], text = own ? own[1] : flagData[id]; // the states: [width / height, SVG or finished address of a picture]
+    if (text.startsWith('data:')) urls.set(id, { url: text, ratio: own[0] });
+    else { // Firefox can only put it on the map if the file itself says how large it is
+      const root = /<svg[^>]*>/.exec(text)[0], [, w, h] = / width="([\d.]+)" height="([\d.]+)"/.exec(root) ?? /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(root) ?? [0, own[0], 1], ratio = own ? own[0] : (w / h).toFixed(3);
+      const sized = / width="[\d.]+(px)?"/.test(root) && / height="[\d.]+(px)?"/.test(root) ? root : root.replace(/ (width|height)="[^"]*"/g, '').replace('<svg', `<svg width="${Math.round(400 * ratio)}" height="400"`);
+      urls.set(id, { url: URL.createObjectURL(new Blob([text.replace(root, () => sized)], { type: 'image/svg+xml' })), ratio });
+    }
+  }
+  return urls.get(id);
+}
 export function flag(id, cls = '') {
   if (!flagData[id]) return '';
-  const own = Array.isArray(flagData[id]) && flagData[id]; // the states: [width / height, SVG or finished address of a picture]
-  if (!urls.has(id) && own) urls.set(id, { url: own[1].startsWith('data:') ? own[1] : URL.createObjectURL(new Blob([own[1]], { type: 'image/svg+xml' })), ratio: own[0] });
-  if (!urls.has(id)) {
-    const svg = /^<svg[^>]*>/.exec(flagData[id])[0], [, w, h] = / width="([\d.]+)" height="([\d.]+)"/.exec(svg) ?? /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
-    urls.set(id, { url: URL.createObjectURL(new Blob([flagData[id]], { type: 'image/svg+xml' })), ratio: (w / h).toFixed(3) });
-  }
-  const { url, ratio } = urls.get(id);
+  const { url, ratio } = flagFile(id);
   return `<img class="flag ${cls}" style="--r:${ratio}" src="${url}" alt="" draggable="false" decoding="sync">`;
 }
 

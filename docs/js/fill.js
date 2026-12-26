@@ -4,7 +4,7 @@ import { ui, tr, name, answerOf, pairText } from './data.js';
 import { forms, allForms, far, allowed } from './typed.js';
 import { save } from './store.js';
 import { countTime } from './count.js';
-import { showMap, covered, partsOf, anchorOf, zoomButtons, icon, esc, langSwitch } from './quiz.js';
+import { showMap, covered, partsOf, anchorOf, zoomButtons, icon, esc, langSwitch, pauseButton, pauseScreen } from './quiz.js';
 
 const PAUSE = 1200; // "Niger" may become "Nigeria": it counts after this many ms without another letter, or with Enter
 
@@ -18,7 +18,10 @@ export function sectionOf(t, region) {
 export class Fill {
   constructor({ root, map, topic, items, section, onEnd, onPractise }) {
     Object.assign(this, { root, map, topic, items, section, onEnd, onPractise, phase: 'fill', found: new Set(), text: '', last: performance.now() });
-    this.key = (e) => { if (e.key === 'Escape') this.finish(); else if (e.key === 'Enter' && e.target.id === 'fill') { e.preventDefault(); this.typed(true); } };
+    this.key = (e) => {
+      if (e.repeat && /^(Escape|Pause)$/.test(e.key)) return;
+      if (e.key === 'Pause' || (this.paused && /^(Escape|Enter| )$/.test(e.key) && !e.target.closest?.('.bar button'))) { e.preventDefault(); this.pause(); } else if (e.key === 'Escape') this.finish(); else if (e.key === 'Enter' && e.target.id === 'fill') { e.preventDefault(); this.typed(true); }
+    };
     this.input = (e) => { if (e.target.id === 'fill') this.typed(false); };
     document.addEventListener('keydown', this.key);
     root.addEventListener('input', this.input);
@@ -37,7 +40,15 @@ export class Fill {
   focus() { this.root.querySelector('#fill')?.focus({ preventScroll: true }); }
 
   /** The time since the last name; a long break counts as a minute. */
-  spend() { const now = performance.now(); countTime(Math.min(now - this.last, 60000), 'fill', this.topic.id); this.last = now; }
+  spend() { const now = this.paused || performance.now(); countTime(Math.min(now - this.last, 60000), 'fill', this.topic.id); this.last = now; }
+
+  /** Covers everything and stops the clock, or goes on. */
+  pause() {
+    if (this.closed || this.over) return;
+    if (this.paused) { this.last += performance.now() - this.paused; this.paused = 0; this.render(); return this.focus(); }
+    this.draft = this.root.querySelector('#fill')?.value; this.paused = performance.now(); clearTimeout(this.timer); this.render();
+    this.root.querySelector('.pause button').focus({ preventScroll: true });
+  }
 
   finish() {
     if (this.closed) return;
@@ -83,16 +94,20 @@ export class Fill {
 
   act(what, value) {
     if (what === 'quit') return this.finish();
-    if (what === 'zoom') return value === 'fit' ? this.map.fit(this.map.lastFrame) : this.map.zoom(value === 'in' ? 1.6 : 1 / 1.6);
+    if (what === 'pause') return this.pause();
+    if (what === 'zoom') return this.map.step(value);
     if (what === 'rest') { this.over = true; clearTimeout(this.timer); return this.render(); }
     if (what === 'practise') { const missing = this.open(); this.onEnd = () => this.onPractise(missing); return this.finish(); }
   }
 
   render() {
     if (this.closed) return;
-    const { topic: t, items, found, over, map } = this, c = map.colors, missing = this.open(), typed = this.root.querySelector('#fill')?.value ?? '';
+    const { topic: t, items, found, over, map } = this, c = map.colors, missing = this.open(), typed = this.root.querySelector('#fill')?.value ?? this.draft ?? '';
+    const bar = `<div class="bar"><button class="round" data-do="quit" aria-label="${tr('End', 'Beenden')}">${icon('x')}</button><div class="track"><i style="width:${((found.size / items.length) * 100).toFixed(1)}%"></i></div><span class="left">${found.size} / ${items.length}</span>${this.paused || over ? '' : pauseButton()}${langSwitch()}</div>`;
+    if (this.paused) { this.root.innerHTML = `<div class="quiz is-paused"><div class="top">${bar}</div>${pauseScreen()}</div>`; return; }
+    this.draft = null;
     this.root.innerHTML = `<div class="quiz is-fill">
-      <div class="top"><div class="bar"><button class="round" data-do="quit" aria-label="${tr('End', 'Beenden')}">${icon('x')}</button><div class="track"><i style="width:${((found.size / items.length) * 100).toFixed(1)}%"></i></div><span class="left">${found.size} / ${items.length}</span>${langSwitch()}</div>
+      <div class="top">${bar}
         <div class="ask"><div class="kind">${name(t)}${this.section.en ? `: ${name(this.section)}` : ''}</div>${over ? `<div class="big">${missing.length ? tr(`${found.size} of ${items.length} found`, `${found.size} von ${items.length} gefunden`) : tr('All of them!', 'Alle gefunden!')}</div>` : `<input id="fill" class="field" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="${tr('Type a name', 'Namen eintippen')}" placeholder="${tr('Type any name you know', 'Tippe Namen, die du kennst')}">`}</div></div>
       ${zoomButtons()}
       <div class="foot" aria-live="polite">${over ? `<div class="panel">${missing.length ? `<p class="kind">${tr('Missing', 'Es fehlen')}</p><p class="rest">${missing.map((i) => esc(pairText(t, i))).sort((a, b) => a.localeCompare(b, ui.lang)).join(', ')}</p>` : ''}<div class="two">${missing.length ? `<button data-do="practise">${tr('Practise these', 'Diese üben')}</button>` : ''}<button class="main" data-do="quit">${tr('Done', 'Fertig')}</button></div></div>` : `<p class="tell" ${this.text ? '' : 'hidden'}>${esc(this.text)}</p><button class="ghost" data-do="rest">${tr('Show the rest', 'Den Rest zeigen')}</button>`}</div></div>`;

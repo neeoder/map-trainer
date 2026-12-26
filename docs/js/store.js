@@ -1,7 +1,7 @@
 // Progress and settings, kept in this browser. Also turns the progress into a short code and back.
 // `order` (only if it was changed): { section: [topic, ...] }.
 const KEY = 'map-trainer';
-const blank = () => ({ v: 1, lang: (globalThis.navigator?.language ?? 'en').startsWith('de') ? 'de' : 'en', minutes: 30, naming: 'auto', voice: false, on: {}, globe: { cont: true, other: false, sea: true }, lit: false, facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {} });
+const blank = () => ({ v: 1, lang: (globalThis.navigator?.language ?? 'en').startsWith('de') ? 'de' : 'en', minutes: 30, naming: 'auto', voice: false, on: {}, globe: { cont: true, other: false, sea: true, land: true }, lit: false, names: true, facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {} });
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } };
 
 const saved = read();

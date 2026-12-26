@@ -1,19 +1,26 @@
 // Runs the test robot (play-test.js) in Firefox or a browser built on it, without a window and with an empty profile of its own.
 // Before that it uses the map with real mouse, touch and key events: the robot itself only sends scripted ones.
-// Usage, while tools/serve.mjs runs: node tools/play-firefox.mjs <path to the browser> [width] [height] [de|en] [input|pages]
-// With "input" or "pages" as the last word it only does the part with real input, or only opens every page.
+// Usage, while tools/serve.mjs runs: node tools/play-firefox.mjs <path to the browser> [width] [height] [de|en] [input|tools|questions|globe|pages|search]
+// The last word picks one part: real input (first the questions, then names, search and pause), the questions on flat maps or on the globe, every page
+// (or only pages:flat, pages:lit with everything highlighted, pages:globe with that on the globe), or the search. The parts can run at the same time.
 import { browser, wait } from './firefox.mjs';
 
 const point = (id, pointerType, steps) => ({ type: 'pointer', id, parameters: { pointerType }, actions: steps.map(([type, x, y]) => (type === 'wait' ? { type: 'pause', duration: 200 } : type === 'move' ? { type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration: 60 } : { type: type === 'down' ? 'pointerDown' : 'pointerUp', button: 0 })) });
 const press = (text) => ({ type: 'key', id: 'keys', actions: [...text].flatMap((c) => [{ type: 'keyDown', value: c }, { type: 'keyUp', value: c }]) });
 
 /** The things a finger, a mouse and a keyboard do. */
-async function realInput(p) {
-  let failed = 0;
-  const check = (ok, text) => { if (!ok) failed++; console.log(`  ${ok ? 'ok    ' : 'FAILED'} ${text}`); };
+function hands(p) {
+  const out = { failed: 0 }, check = (ok, text) => { if (!ok) out.failed++; console.log(`  ${ok ? 'ok    ' : 'FAILED'} ${text}`); };
   const js = async (body) => JSON.parse(await p.run(`const wait = (ms) => new Promise((r) => setTimeout(r, ms)), q = trainer.quiz, map = trainer.map; ${body}`));
   const ask = (item, form, topic = 'place') => js(`if (q && !q.closed) q.finish(true); await wait(200); location.hash = '#topic/${topic}'; await wait(400); document.getElementById('p-form').value = '${form}'; document.querySelector('[data-do=practice]').click(); await wait(400); const n = trainer.quiz; n.engine.wait.set('${topic}:${item}', -9); n.engine.last = null; await n.next(); await wait(500); return JSON.stringify(n.map.toScreen(...(await import('/js/quiz.js')).anchorOf(n.map, n.q.topic, '${item}')));`);
   const state = () => js(`return JSON.stringify({ phase: q.phase, item: q.q?.item, x: map.cam.x, y: map.cam.y, k: map.cam.k });`);
+  const middle = (sel) => js(`const b = document.querySelector('${sel}').getBoundingClientRect(); return JSON.stringify([b.x + b.width / 2, b.y + b.height / 2]);`), open = (hash) => js(`if (q && !q.closed) q.finish(true); location.hash = '#'; await wait(150); location.hash = '${hash}'; await wait(700); return "1";`);
+  return Object.assign(out, { check, js, ask, state, middle, open });
+}
+
+/** Questions on both maps, Look around, the order of the topics. */
+async function realInput(p) {
+  const h = hands(p), { check, js, ask, state, middle, open } = h;
   for (const kind of ['mouse', 'touch']) {
     let [x, y] = await ask('FR', 'tap'), was = await state(), now;
     if (kind === 'mouse') { await p.act({ type: 'wheel', id: 'wheel', actions: [{ type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: -200 }] }); await wait(300); now = await state(); check(now.k > was.k * 1.1, 'the wheel zooms'); }
@@ -45,7 +52,6 @@ async function realInput(p) {
     await p.act(point('one', kind, [['move', ...button], ['down'], ['up']])); await wait(600);
     check(await js("return JSON.stringify(q.phase === 'ask' && q.q.item === 'SA' && map.view.id === 'world');"), `${kind}: the button changes to the flat map, the question stays`);
   }
-  const middle = (sel) => js(`const b = document.querySelector('${sel}').getBoundingClientRect(); return JSON.stringify([b.x + b.width / 2, b.y + b.height / 2]);`), open = (hash) => js(`if (q && !q.closed) q.finish(true); location.hash = '#'; await wait(150); location.hash = '${hash}'; await wait(700); return "1";`);
   const place = (topic, item) => js(`return JSON.stringify(map.toScreen(...(await import('/js/quiz.js')).anchorOf(map, trainer.topics.find((t) => t.id === '${topic}'), '${item}')));`), purple = ([x, y]) => js(`return JSON.stringify((await import('/tools/play-test.js')).shows([${x}, ${y}], map.colors.accent));`);
   const order = () => js("return JSON.stringify([...document.querySelectorAll('.order [data-id]')].map((e) => e.dataset.id));"), first = await js('return JSON.stringify(trainer.topics.map((t) => t.id));');
   for (const kind of ['mouse', 'touch']) { // look around, seas, the order of the topics
@@ -73,11 +79,52 @@ async function realInput(p) {
     await js(`document.querySelector('[data-id=${was[0]}] .grip').focus(); return "1";`); await p.act(press('\uE013')); await wait(200); check((await order())[0] === was[0], 'the up key moves it back');
     await js("document.querySelector('[data-do=unsort]').click(); await wait(100); return '1';"); check(String(await order()) === String(first), 'the original order comes back');
   }
+  return h.failed;
+}
+
+/** Names on the map, the search, the pause, typed answers. */
+async function realTools(p) {
+  const h = hands(p), { check, js, ask, state, middle, open } = h, text = (sel) => js(`return JSON.stringify(document.querySelector('${sel}')?.innerText ?? '');`), value = (sel) => js(`return JSON.stringify(document.querySelector('${sel}')?.value ?? null);`);
+  const inSight = (topic, item) => js(`const f = map.free(), [x, y, facing = 1] = map.toScreen(...(await import('/js/quiz.js')).anchorOf(map, trainer.topics.find((t) => t.id === '${topic}'), '${item}')); return JSON.stringify(facing > 0.3 && x > f.x && x < f.x + f.w && y > f.y && y < f.y + f.h);`);
+  for (const kind of ['mouse', 'touch']) { // names on the map, the search, the pause
+    const click = async ([x, y], ms = 500) => { await p.act(point('one', kind, [['move', x, y], ['down'], ['up']])); await wait(ms); };
+    await js('if (q && !q.closed) q.finish(true); Object.assign(trainer.store, { lit: false, names: true, globe: { cont: true, other: false, sea: true, land: true } }); return "1";');
+    await open('#map/river/europe'); await click(await middle('[data-do=lit]'), 700); check(await js("return JSON.stringify(!!map.view.globe && map.written.length > 8 && /\\d/.test(document.getElementById('more').innerText) === map.left > 0);"), `${kind}: highlighted rivers stand on the globe with their names (${await js('return JSON.stringify(map.written.length);')})`);
+    await click(await js("const { spot: [x, y, w, h] } = map.written.find((n) => n.id === 'volga') ?? map.written[0]; return JSON.stringify([x + w / 2, y + h / 2]);")); check(/Wolga|Volga/.test(await text('#card .sol')), `${kind}: a tap on a name opens its card (${await text('#card .sol')})`);
+    await click(await middle('[data-do=names]')); check(await js('return JSON.stringify(!map.names && !!map.lit);'), `${kind}: the names can be switched off`); await click(await middle('[data-do=names]'));
+    await click(await middle('.tools [data-do=search]'), 200); await p.act(press('bodens')); await wait(200); const hit = await text('#hit-0');
+    if (kind === 'touch') await click(await middle('#hit-0'), 1300); else { await p.act(press('\uE007')); await wait(1300); }
+    check(/Bodensee/.test(hit) && /Bodensee/.test(await text('#card .sol')) && await inSight('lake', 'lakeconstance') && await js("return JSON.stringify(location.hash === '#map/lake/europe' && !document.querySelector('.find'));"), `${kind}: the search finds Lake Constance and shows it`);
+    const k = await js('return JSON.stringify(map.cam.k);'); await click(await middle('.zoom [data-v=fit]'), 900); check(await js('return JSON.stringify(map.cam.k);') < k * 0.8, `${kind}: the button leads back to the whole section`);
+    await click(await middle('.tools [data-do=search]'), 200); await click(await js('return JSON.stringify([innerWidth - 30, map.free().y + map.free().h - 12]);'), 200); check(await js("return JSON.stringify(!document.querySelector('.find'));") && /Bodensee/.test(await text('#card .sol')), `${kind}: a tap on the map closes the search and nothing else`);
+    await open('#map/place/europe'); await js('document.activeElement.blur(); return "1";'); await p.act(press('paris')); await wait(200); const typed = await value('#find'); await p.act(press('\uE015\uE013\uE007')); await wait(1300);
+    check(typed === 'paris' && await js("return JSON.stringify(location.hash === '#map/place/europe' && map.labels.some((l) => l.text === 'Paris'));") && /Frankreich|France/.test(await text('#card .sol')), `any letter opens the search ("${typed}"), the arrow keys and Enter pick Paris`);
+    await p.act(press('x\uE00C')); await wait(200); check(await js("return JSON.stringify(!document.querySelector('.find') && location.hash === '#map/place/europe');"), 'Escape closes the search');
+    // the pause: covers everything, stops the clock, keeps what was typed
+    await ask('HU', 'name'); await p.act(press('unga')); await click(await middle('.bar [data-do=pause]'), 300);
+    check(await js("const at = (y) => document.elementFromPoint(innerWidth / 2, innerHeight * y); return JSON.stringify([0.15, 0.4, 0.6, 0.9].every((y) => at(y)?.closest('.is-paused')) && !document.querySelector('.ask, .answer'));"), `${kind}: the pause covers the question and the map`);
+    if (kind === 'mouse') await p.act(press('\uE007')); else await click(await middle('.pause button'), 100);
+    await wait(200); const kept = await value('.answer input'); await p.act(press('rn\uE007')); await wait(200); check(kept === 'unga' && (await state()).phase === 'right', `${kind}: after the pause the typed text is still there, and the answer counts`);
+    await click(await middle('.bar [data-do=pause]'), 1500); check((await state()).phase === 'right', `${kind}: during a pause no new question comes`); await p.act(press('\uE00C')); await wait(500); check((await state()).phase === 'ask', `${kind}: then it does`);
+    await js("q.finish(true); await wait(200); location.hash = '#'; await wait(300); trainer.store.naming = 'think'; document.querySelector('.start').click(); await wait(500); return '1';"); const from = await js('return JSON.stringify([q.last, q.thinking()]);');
+    await click(await middle('.bar [data-do=pause]'), 2000); const during = await js('return JSON.stringify(q.thinking());'); await click(await middle('.pause button'), 100); const after = await js('return JSON.stringify([performance.now() - q.last, q.thinking()]);');
+    await js("q.answer(false); q.go(); await wait(300); return '1';"); const spent = await js('return JSON.stringify(q.engine.s.spent);');
+    check(during - from[1] < 900 && after[1] - from[1] < 1100 && after[0] > 2300 && spent < after[0] - 1200, `${kind}: the clock stands still during a pause (${Math.round(after[0])} ms went by, ${Math.round(after[1])} ms count as thinking, ${Math.round(spent)} ms for the sitting)`);
+    await js("q.finish(true); trainer.store.naming = 'auto'; trainer.store.lit = false; return '1';");
+    // the same while filling the map
+    await js("location.hash = '#topic/place'; await wait(300); document.getElementById('f-region').value = 'v-europe'; document.querySelector('[data-do=fill]').click(); await wait(500); return '1';");
+    await p.act(press('spanien')); await wait(200); await p.act(press('polk')); await click(await middle('.bar [data-do=pause]'), 700); const last = await js('return JSON.stringify(q.last);'), shut = await js("return JSON.stringify(!!document.querySelector('.is-paused') && !document.getElementById('fill'));");
+    if (kind === 'mouse') await p.act(press(' ')); else await click(await middle('.pause button'), 100);
+    await wait(200); check(shut && await value('#fill') === 'polk' && await js(`return JSON.stringify(q.found.size === 1 && q.last - ${last} > 600);`), `${kind}: filling the map can be paused too, the text stays and the clock stands still`);
+    await p.act(press('\uE003en')); await wait(200); check(await js('return JSON.stringify(q.found.size === 2);'), `${kind}: and it goes on`); await js("q.finish(); await wait(200); return '1';");
+  }
+  await js("trainer.store.naming = 'type'; return '1';");
   await ask('HU', 'name'); await p.act(press('ungarn\uE007')); await wait(200); check((await state()).phase === 'right', 'typing a name and Enter counts');
+  await ask('HU', 'name'); await p.act(press('u')); const first = await js('return JSON.stringify(q.thought);'); await wait(900); await p.act(press('ngarn')); check(first > 0 && await js('return JSON.stringify(q.thought);') === first && await js('return JSON.stringify(q.thinking());') > first + 800, 'the time for typing does not count as thinking'); await p.act(press('\uE007')); await wait(200);
   await wait(900); await p.act(press('xyz\uE007')); await wait(300); check((await state()).phase === 'wrong', 'a wrong name is a miss');
   await p.act(press('\uE007')); await wait(500); check((await state()).phase === 'ask', 'Enter goes on');
   await js('if (q && !q.closed) q.finish(true); return "1";');
-  return failed;
+  return h.failed;
 }
 
 const [, , exe, width = 412, height = 915, lang = 'de', part] = process.argv;
@@ -86,10 +133,11 @@ await browser(exe, async (p) => {
   await p.size(+width, +height); await p.open('http://localhost:8796/'); await wait(1200);
   const run = (js) => p.run(`window.P ??= await import('/tools/play-test.js'); P.wipe(); trainer.map.resize(); const r = await ${js}; return JSON.stringify([r, P.problems.splice(0)]);`);
   console.log(p.about, `${width} x ${height}, ${lang}`);
-  if (part !== 'pages') console.log(`real input: ${await realInput(p)} failed`);
-  if (part === 'input') return;
-  if (part !== 'pages') console.log('questions:', await run(`P.everything('${lang}')`));
-  if (part !== 'pages') console.log('on the globe:', await run(`P.everything('${lang}', { globe: true, only: trainer.topics.filter((t) => t.under || ['country', 'set', 'terr'].includes(t.kind)).map((t) => t.id) })`));
-  console.log('pages, flat:', await run(`P.pages('${lang}', {})`));
-  console.log('pages, globe, everything highlighted:', await run(`P.pages('${lang}', { globe: true, lit: true })`));
+  const does = (name) => !part || part === name;
+  if (does('input')) console.log(`real input: ${await realInput(p)} failed`);
+  if (does('tools')) console.log(`real input, names, search and pause: ${await realTools(p)} failed`);
+  if (does('questions')) console.log('questions:', await run(`P.everything('${lang}')`));
+  if (does('globe')) console.log('on the globe:', await run(`P.everything('${lang}', { globe: true, only: trainer.topics.filter((t) => t.layer || ['country', 'set', 'terr'].includes(t.kind)).map((t) => t.id) })`));
+  for (const [name, globe, lit] of [['pages:flat', false, false], ['pages:lit', false, true], ['pages:globe', true, true]]) if (does('pages') || part === name) console.log(`pages, ${globe ? 'globe' : 'flat'}${lit ? ', everything highlighted' : ''}:`, await run(`P.pages('${lang}', { globe: ${globe}, lit: ${lit} })`));
+  if (does('search')) for (const globe of [false, true]) console.log(`search, ${globe ? 'globe' : 'flat'}:`, await run(`P.finds('${lang}', { globe: ${globe} })`));
 });

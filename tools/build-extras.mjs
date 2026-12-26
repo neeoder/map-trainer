@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { EXTRAS } from './content/extras.mjs';
 import { OCEANS, EITHER, NONE, OVER, MIDDLE } from './content/oceans.mjs';
 import { VIEWS, makeProjection, shapes, encode, read, bbox } from './build-maps.mjs';
-import { Seas, dense } from './seas.mjs';
+import { Seas, dense, onLand } from './seas.mjs';
 
 const inRing = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if (r[i][1] > y !== r[j][1] > y && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
 const landAt = (x, y) => { for (const f of read('ne_10m_admin_0_countries_deu')) for (const p of f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates) if (inRing(p[0], x, y)) return p; return null; };
@@ -43,7 +43,7 @@ function oceans(source, seas) {
 
 for (const x of EXTRAS) {
   const t = { id: x.id, kind: x.kind, en: x.en, de: x.de, one: x.one, under: x.under, lines: x.lines, tone: x.tone, layer: ['set', 'terr'].includes(x.kind) ? undefined : x.id, groups: [], things: {} };
-  const source = x.source ? read(x.source).filter((f) => f.geometry && !(x.under && OVER.split(',').some((n) => namesOf(f).includes(plain(n))))) : [], layer = {}, seas = x.under && new Seas(source), water = x.id === 'ocean' ? oceans(source, seas) : [];
+  const source = x.source ? read(x.source).filter((f) => f.geometry && !(x.under && OVER.split(',').some((n) => namesOf(f).includes(plain(n))))) : [], layer = {}, seas = x.under && new Seas(source), water = x.id === 'ocean' ? oceans(source, seas) : [], globe = []; // globe: everything in degrees
   for (const [gid, view, en, de, list] of x.groups) {
     const items = [], feats = [], dots = [], points = [];
     for (const line of list.trim().split('\n')) {
@@ -63,27 +63,28 @@ for (const x of EXTRAS) {
         if (hit.properties.FEATURECLA === 'Admin-0 capital') console.log(`${x.id} ${nEn} is a capital in the data`);
         if (plain(hit.properties.NAME_DE) !== plain(nDe)) console.log(`${x.id} ${nEn}: German name here "${nDe}", in the data "${hit.properties.NAME_DE}"`);
         const p = proj(view).p(hit.geometry.coordinates).map(round);
-        dots.push({ id, x: p[0], y: p[1] }); points.push(p);
+        dots.push({ id, x: p[0], y: p[1] }); points.push(p); globe.push({ id, x: round(hit.geometry.coordinates[0] * 100) / 100, y: round(hit.geometry.coordinates[1] * 100) / 100 });
       } else if (x.kind === 'terr') {
         const mine = map(view).shapes.filter((s) => s.id === id);
         if (!mine.length || !map(view).labels[id]) console.log(`${x.id} ${nEn}: not on the map`);
         for (const s of mine) for (const r of s.r) points.push(...open(r));
       } else if (data.startsWith('land ')) {
         const c = data.slice(5).split(' ').map(Number);
-        for (let i = 0; i < c.length; i += 2) { const l = landAt(c[i], c[i + 1]); if (l) feats.push({ key: id, geometry: { type: 'Polygon', coordinates: l } }); else console.log(`${x.id} ${nEn}: no land at ${c[i]} ${c[i + 1]}`); }
+        for (let i = 0; i < c.length; i += 2) { const l = landAt(c[i], c[i + 1]); if (l) for (const to of [feats, globe]) to.push({ key: id, geometry: { type: 'Polygon', coordinates: l } }); else console.log(`${x.id} ${nEn}: no land at ${c[i]} ${c[i + 1]}`); }
       } else if (data.startsWith('poly ')) {
         const c = data.slice(5).split(' ').map(Number), ring = c.flatMap((v, i) => (i % 2 ? [] : [[v, c[i + 1]]]));
-        if (seas) water.push({ id, ring: [...ring, ring[0]] }); else feats.push({ key: id, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } });
+        if (seas) water.push({ id, ring: [...ring, ring[0]] }); else for (const to of [feats, globe]) to.push({ key: id, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } });
       } else {
         if (x.id === 'ocean') continue;
         const names = (data || nEn).split(',').map(plain), lim = box ? box.split(' ').map(Number) : null;
         const hits = source.filter((f) => f.geometry && namesOf(f).some((n) => names.includes(n)))
+          .filter((f, i, all) => all.findIndex((o) => JSON.stringify(o.geometry) === JSON.stringify(f.geometry)) === i) // Lake Volta is in there twice: the two would cancel each other out
           .filter((f) => !lim || f.geometry.coordinates.flat(Infinity).every((v, i) => (i % 2 ? v >= lim[1] - 3 && v <= lim[3] + 3 : v >= lim[0] - 3 && v <= lim[2] + 3)));
         const missing = names.filter((n) => !hits.some((f) => namesOf(f).includes(n)));
         if (missing.length) console.log(`${x.id} ${nEn}: not in the data: ${missing}`);
         const own = hits.find((f) => namesOf(f).includes(names[0])), theirs = own?.properties.name_de ?? own?.properties.NAME_DE;
         if (theirs && ![nDe, ...thing.alt].some((n) => plain(n) === plain(theirs))) console.log(`${x.id} ${nEn}: German name here "${nDe}", in the data "${theirs}"`);
-        if (seas) water.push({ id, areas: hits.map((f) => source.indexOf(f)) }); else for (const f of hits) feats.push({ key: id, geometry: x.lines ? f.geometry : { ...f.geometry, coordinates: deep(f.geometry.coordinates) } });
+        if (seas) water.push({ id, areas: hits.map((f) => source.indexOf(f)) }); else for (const { geometry: g } of hits) { feats.push({ key: id, geometry: x.lines ? g : { ...g, coordinates: deep(g.coordinates) } }); globe.push({ key: id, geometry: g }); }
       }
     }
     if (seas) { // the borders between the seas are drawn as well, so they are made smoother together with them
@@ -105,8 +106,9 @@ for (const x of EXTRAS) {
     if (dots.length) (layer[view] ??= []).push(...dots);
     t.groups.push({ id: gid, view, en, de, items, frame: frame(points, view) });
   }
-  if (seas) {
-    layer.globe = seas.globe(seas.build(water), MIDDLE);
+  if (seas) layer.globe = seas.globe(seas.build(water), MIDDLE);
+  else if (globe.length) layer.globe = x.kind === 'dots' ? globe : onLand(globe, x.lines);
+  if (layer.globe?.shapes) { // the same middle on the flat maps
     for (const v of new Set(t.groups.map((g) => g.view))) for (const s of layer[v]) { const at = layer.globe.shapes.find((q) => q.id === s.id && q.at)?.at; if (at && !s.also) s.at = proj(v).p(at).map(round); }
   }
   topics.push(JSON.parse(JSON.stringify(t)));

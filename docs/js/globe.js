@@ -111,11 +111,13 @@ export function around(places, least = 0.05) {
   return [x, y, clamp(w * 1.12, least, 1), clamp(h * 1.2, least, 1)];
 }
 /** Points along the outline of some countries, at most `reach` (radians) away from a place. */
-export function outlineOf(map, ids, from, reach = 9) {
-  const out = [], L = map.layer?.globe, G = L ?? map.view.ready, mid = from && vector(from), least = Math.cos(Math.min(reach, Math.PI));
-  for (const s of L ? map.layer.shapes : map.shapes) if (ids.includes(s.id) || ids.includes(s.part)) for (const a of L ? s.arcs : s.rings.flatMap((r) => r.arcs)) { const { p } = G.arcs[a < 0 ? ~a : a]; for (let i = 0; i < p.length; i += 9) { const q = [p[i], p[i + 1], p[i + 2]]; if (!mid || dot(q, mid) >= least) out.push(place(q)); } }
+export function outlineOf(map, ids, from, reach = 9, least = 0) {
+  const out = [], L = map.layer?.globe, G = L ?? map.view.ready, mid = from && vector(from), close = Math.cos(Math.min(reach, Math.PI));
+  for (const s of L ? map.layer.shapes : map.shapes) if (ids.includes(s.id) || ids.includes(s.part)) for (const a of L ? s.arcs : s.rings.flatMap((r) => (r.area >= least ? r.arcs : []))) { const { p } = G.arcs[a < 0 ? ~a : a]; for (let i = 0; i < p.length; i += 9) { const q = [p[i], p[i + 1], p[i + 2]]; if (!mid || dot(q, mid) >= close) out.push(place(q)); } }
   return out;
 }
+/** The lines of a river, as lists of places. */
+export const linesOf = (map, s) => s.arcs.map((n) => { const { p } = map.layer.globe.arcs[n], out = []; for (let i = 0; i < p.length; i += 3) out.push(place([p[i], p[i + 1], p[i + 2]])); return out; });
 export const midOf = (shape) => place(shape.rings.reduce((a, r) => (r.area > a.area ? r : a)).mid);
 export const onDisc = (map, sx, sy) => { const [cx, cy] = middle(map); return Math.hypot(sx - cx, sy - cy) < map.cam.k + 8; };
 /** A section between two others. */
@@ -214,7 +216,7 @@ function picture(map, g, close) {
   g.fillStyle = c.space; g.fillRect(0, 0, map.w, map.h);
   g.beginPath(); g.arc(cx, cy, k, 0, 7); g.fillStyle = c.sea; g.fill();
   g.lineJoin = 'bevel'; g.lineCap = 'butt';
-  if (map.layer?.globe && paint.size) seas(map, g, close);
+  if (map.layer?.globe && map.layer.under && paint.size) seas(map, g, close);
   g.beginPath(); for (const a of G.grid) addLine(g, G, a); g.strokeStyle = c.grid; g.lineWidth = Math.min(1, thin); g.stroke();
   const groups = new Map(), lined = new Map(), add = (m, key, s) => { if (m.has(key)) m.get(key).push(s); else m.set(key, [s]); };
   for (const s of G.shapes) { const p = paint.get(s.id) ?? paint.get(s.part); add(groups, p?.fill ?? c.land, s); if (p?.line) add(lined, p.line, s); }
@@ -227,6 +229,7 @@ function picture(map, g, close) {
     const { id, split } = map.lit, seams = (G.seams ??= {})[id] ??= G.sides.filter(([, a, b]) => split(a.part) !== split(b.part)).map(([n]) => G.arcs[n]);
     g.beginPath(); for (const a of seams) if (a.turn === G.turn) addLine(g, G, a); g.strokeStyle = c.seam; g.lineWidth = Math.min(2, close ? 1 : 9); g.lineCap = 'round'; g.stroke();
   }
+  if (map.layer?.globe && !map.layer.under) { g.lineJoin = 'round'; map.renderLayer(g, { ...map.layer, shapes: laid(map, close) }, () => true, 1, paint); }
   g.beginPath(); g.arc(cx, cy, k, 0, 7); g.strokeStyle = c.rim; g.lineWidth = 1; g.stroke();
 }
 
@@ -240,11 +243,11 @@ export function draw(map) {
     return picture(map, g, CLOSE[map.pace > 28 ? 2 : 1]);
   }
   const what = [Object.values(map.cam), map.w, map.h, dpr, map.lit?.id, ...[...map.paint].map(([id, p]) => [id, p.fill, p.line])].join();
-  if (map.picture?.what !== what || map.picture.colors !== map.colors) {
+  if (map.picture?.what !== what || map.picture.layer !== map.layer || map.picture.colors !== map.colors) {
     const own = (map.still ??= document.createElement('canvas'));
     if (own.width !== canvas.width) own.width = canvas.width; if (own.height !== canvas.height) own.height = canvas.height;
     picture(map, own.getContext('2d'));
-    map.picture = { globe: own, what, colors: map.colors };
+    map.picture = { globe: own, what, layer: map.layer, colors: map.colors };
   }
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.drawImage(map.picture.globe, 0, 0);
@@ -267,15 +270,15 @@ export function spread(map) {
   return out;
 }
 
-// ---- seas: they lie below the land, have borders of their own, and can reach around the globe
+// ---- layers: seas lie below the land, have borders of their own, and can reach around the globe. Rivers, lakes, mountains and islands lie on it
 
-/** `data`: { arcs, open: arcs in the water between two seas, shapes: [{ id, a, km2, at, also }] }, see tools/seas.mjs. */
-export function prepareSeas(data) {
-  const shapes = data.shapes.map((s) => ({ id: s.id, part: s.id, also: !!s.also, at: s.at, closed: true, rings: s.a, area: s.km2 / 6371 ** 2, arcs: [...new Set(s.a.flat().map((a) => (a < 0 ? ~a : a)))] })).sort((a, b) => b.area - a.area);
+/** `data`: { arcs, open: arcs in the water between two seas, shapes: [{ id, a, km2, at, also }] }, see tools/seas.mjs. Rivers are not `closed`. */
+export function prepareLayer(data, closed = true) {
+  const shapes = data.shapes.map((s) => ({ id: s.id, part: s.id, also: !!s.also, at: s.at, closed, rings: s.a, area: (s.km2 ?? 0) / 6371 ** 2, arcs: [...new Set(s.a.flat().map((a) => (a < 0 ? ~a : a)))] })).sort((a, b) => b.area - a.area);
   return { arcs: data.arcs.map((s) => ({ p: readArc(s), xy: [], front: [], at: 0, len: 0, all: false, cross: 0 })), open: new Set(data.open), shapes, key: '' };
 }
 
-/** Puts the borders of the seas on the screen. What lies behind is pushed to the edge and follows it the shorter way. A sea with the point
+/** Puts the borders of the seas, or whatever the layer has, on the screen. What lies behind is pushed to the edge and follows it the shorter way. A sea with the point
     opposite the viewer in it covers everything on the other side of its border, so for it the whole edge counts as one more border (`beyond`). */
 function lay(map, close = CLOSE[0]) {
   const L = map.layer.globe, { x, y, k } = map.cam, [cx, cy] = middle(map), key = [x, y, k, cx, cy, close].join();
@@ -329,6 +332,19 @@ function visible({ xy, front }) {
   for (let i = 1; i < front.length; i++) if (front[i] || front[i - 1]) { if (!l) out.push((l = [xy[i * 2 - 2], xy[i * 2 - 1]])); l.push(xy[i * 2], xy[i * 2 + 1]); } else l = null;
   return out;
 }
+/** What lies on the land, the way it lies on the screen, for renderLayer in map.js: `path` to fill, `edge` to draw along (only in front). */
+function laid(map, close) {
+  const L = lay(map, close), { k } = map.cam, [cx, cy] = middle(map), out = [];
+  for (const s of L.shapes) {
+    if (!s.arcs.some((n) => L.arcs[n].front.includes(1))) continue;
+    const edge = new Path2D(), path = s.closed ? new Path2D() : edge;
+    for (const n of s.arcs) addLine(edge, L.arcs[n], L.arcs[n]);
+    if (s.closed) for (const r of s.rings) addSea(path, L, r);
+    if (s.beyond) { path.moveTo(cx + k, cy); path.arc(cx, cy, k, 0, 7); }
+    out.push({ id: s.id, area: s.area * k * k, path, edge });
+  }
+  return out;
+}
 function addSea(g, L, ring) {
   let open = false;
   for (const n of ring) { const { xy } = L.arcs[n < 0 ? ~n : n], m = xy.length; for (let i = 0; i < m; i += 2) { const q = n < 0 ? m - 2 - i : i; if (open) g.lineTo(xy[q], xy[q + 1]); else { g.moveTo(xy[q], xy[q + 1]); open = true; } } }
@@ -360,13 +376,13 @@ function seas(map, g, close) {
   g.restore();
 }
 
-/** All seas the way they lie on the screen, to find out what was tapped. Distances only count to `edge`: the edge of the globe is no coast. */
-export function spreadSeas(map) {
+/** All shapes of a layer the way they lie on the screen, to find out what was tapped. Distances only count to `edge`: the edge of the globe is no coast. */
+export function spreadLayer(map) {
   const L = lay(map), { k } = map.cam, [cx, cy] = middle(map);
   return L.shapes.map((s) => {
-    const rings = s.rings.map((r) => around360(L, r)), box = [1e9, 1e9, -1e9, -1e9], at = s.at && toScreen(map, s.at);
+    const edge = s.arcs.flatMap((n) => visible(L.arcs[n])), rings = s.closed ? s.rings.map((r) => around360(L, r)) : edge, box = [1e9, 1e9, -1e9, -1e9], at = s.at && toScreen(map, s.at);
     if (s.beyond) rings.push(Array.from({ length: 120 }, (_, i) => [cx + k * Math.cos(i * 3 * RAD), cy + k * Math.sin(i * 3 * RAD)]).flat());
     for (const r of rings) for (let i = 0; i < r.length; i += 2) { box[0] = Math.min(box[0], r[i]); box[1] = Math.min(box[1], r[i + 1]); box[2] = Math.max(box[2], r[i]); box[3] = Math.max(box[3], r[i + 1]); }
-    return { id: s.id, part: s.id, also: s.also, at: at?.[2] > 0 ? at.slice(0, 2) : null, closed: true, area: s.area * k * k, rings, edge: s.arcs.flatMap((n) => visible(L.arcs[n])), box };
+    return { id: s.id, part: s.id, also: s.also, at: at?.[2] > 0 ? at.slice(0, 2) : null, closed: s.closed, area: s.area * k * k, rings, edge, box };
   });
 }

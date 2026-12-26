@@ -64,6 +64,7 @@ export function factTopics({ c, langs, curs }, places) {
       ...base, id: 'club', en: 'EU, NATO and euro', de: 'EU, NATO und Euro', one: ['EU, NATO, euro', 'EU, NATO, Euro'], only: 'multi', groups: europe,
       ask: ['What applies?', 'Was trifft zu?'], none: ['None of these', 'Nichts davon'],
       answer: (i) => { const small = (s) => s[0].toLowerCase() + s.slice(1), l = CLUBS.filter((x) => x.has(i)).map((x) => ({ en: small(x.en), de: small(x.de) })); return l.length ? list(l) : { en: 'none of the three', de: 'nichts davon' }; },
+      short: (i) => { const l = CLUBS.filter((x) => x.has(i)).map((x) => (x.id === 'EURO' ? 'Euro' : x.id)).join(', '); return l ? { en: l, de: l } : { en: 'none', de: 'nichts davon' }; },
       set: (i) => CLUBS.filter((x) => x.has(i)).map((x) => x.id), option: (x) => CLUBS.find((y) => y.id === x), choices: () => CLUBS.map((x) => x.id),
       rules: RULES,
       hint(i) {

@@ -3,8 +3,10 @@
 
 const DROP = new Set(['the', 'of', 'and', 'der', 'die', 'das', 'und', 'canton', 'kanton', 'state', 'bundesstaat', 'sea', 'ocean', 'lake', 'river', 'island', 'islands', 'inseln', 'peninsula', 'halbinsel', 'mountains', 'desert']);
 const SAME = { st: 'saint', sankt: 'saint' };
-const fold = (s, keepAll) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[øœ]/g, 'o').replace(/æ/g, 'ae').replace(/ł/g, 'l').replace(/đ/g, 'd').replace(/ı/g, 'i')
-  .replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter((w) => w && (keepAll || !DROP.has(w))).map((w) => SAME[w] ?? w).join('');
+/** The words of a name without capitals, accents and punctuation. `same`: "St." and "Sankt" become "saint". */
+export const words = (s, same) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[øœ]/g, 'o').replace(/æ/g, 'ae').replace(/ł/g, 'l').replace(/đ/g, 'd').replace(/ı/g, 'i')
+  .replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').map((w) => (same && SAME[w]) || w);
+const fold = (s, keepAll) => words(s, true).filter((w) => keepAll || !DROP.has(w)).join('');
 
 /** The text without everything that doesn't matter; two versions if it has umlauts (ä = a or ae). */
 export const forms = (s) => { const u = s.replace(/ä/gi, 'ae').replace(/ö/gi, 'oe').replace(/ü/gi, 'ue'); return [...new Set([fold(s) || fold(s, true), fold(u) || fold(u, true)])].filter(Boolean); };
@@ -12,7 +14,7 @@ export const forms = (s) => { const u = s.replace(/ä/gi, 'ae').replace(/ö/gi, 
 const cache = new Map();
 export const allForms = (o) => { if (!cache.has(o)) cache.set(o, [...new Set([o.en, o.de, ...(o.alt ?? [])].flatMap(forms))]); return cache.get(o); };
 
-function distance(a, b) { // letters to change, add, drop or swap
+export function distance(a, b) { // letters to change, add, drop or swap
   if (Math.abs(a.length - b.length) > 2) return 9;
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
   for (let j = 1; j <= b.length; j++) d[0][j] = j;

@@ -5,11 +5,12 @@
 // The data is cut at the date line and at the pole. Those edges are left out, and what lies on both sides grows together.
 //
 // All rings run with the water on their left.
-import { presimplify, sphericalTriangleArea } from 'topojson-simplify';
-import { EARTH, RAD, encodeArc, polygons, signed } from './globe-tools.mjs';
+import { EARTH, RAD, encodeArc, polygons, signed, simple } from './globe-tools.mjs';
 
 const DETAIL = 90; // km²: smaller triangles are left out on the globe, for small seas much smaller ones stay
 const ISLAND = 3000; // km²: smaller islands are no holes in the sea on the globe, they are drawn on top of it anyway
+const PIECE = 60; // km²: smaller pieces of an island group or of a mountain range are left out on the globe
+const RIVER = 12; // km²: the detail of rivers
 const turn = (x) => ((((x + 180) % 360) + 360) % 360) - 180;
 const round = (v) => Math.round(v * 1000) / 1000;
 
@@ -102,21 +103,50 @@ export class Seas {
 
   /** The data for the globe. Items that are drawn by nobody and only count as well have `also`. */
   globe({ arcs, items }, middles = {}) {
-    const topo = presimplify({ type: 'Topology', objects: {}, arcs: arcs.map((a) => this.line(a.nodes)) }, sphericalTriangleArea), least = arcs.map(() => DETAIL), keep = [];
+    const least = arcs.map(() => DETAIL), keep = [];
     for (const item of items) {
-      const rings = item.rings.map((r) => ({ r, km2: size(this.points(arcs, r)) })).sort((a, b) => b.km2 - a.km2), total = Math.abs(rings[0].km2), limit = Math.min(DETAIL * Math.min(1, Math.max(0.1, Math.sqrt(total) / 700)), total / 120);
+      const rings = item.rings.map((r) => ({ r, km2: size(this.points(arcs, r)) })).sort((a, b) => b.km2 - a.km2), limit = detail(Math.abs(rings[0].km2));
       for (const { r, km2 } of rings) if (km2 >= ISLAND || r === rings[0].r) { keep.push([item, r]); for (const i of r) { const n = i < 0 ? ~i : i; least[n] = Math.min(least[n], limit); } }
     }
     const used = new Map(), number = (i) => { const n = i < 0 ? ~i : i; if (!used.has(n)) used.set(n, used.size); return i < 0 ? ~used.get(n) : used.get(n); };
     const shapes = items.map((item) => ({ id: item.id, a: keep.filter(([o]) => o === item).map(([, r]) => r.map(number)), km2: Math.round(whole(item.rings.map((r) => this.points(arcs, r)))), ...(item.also ? { also: 1 } : { at: middles[item.id] ?? inner(item.rings.map((r) => this.points(arcs, r))) }) }));
-    let points = 0;
-    const out = [...used.keys()].map((n) => {
-      const loop = arcs[n].nodes[0] === arcs[n].nodes.at(-1), l = topo.arcs[n].filter((p) => p[2] * EARTH >= least[n] || (loop && topo.arcs[n].length < 9)).map(([x, y]) => [Math.round(x * 100), Math.round(y * 100)]).filter((p, k, a) => !k || p[0] !== a[k - 1][0] || p[1] !== a[k - 1][1]);
-      points += l.length; return encodeArc(l.length > 1 ? l : [l[0], l[0]]);
-    });
-    console.log(`   globe: ${shapes.length} shapes, ${shapes.reduce((a, s) => a + s.a.length, 0)} rings, ${out.length} arcs, ${points} points`);
-    return { arcs: out, open: [...used].filter(([n]) => arcs[n].open).map(([, k]) => k), shapes };
+    const all = simple(arcs.map((a) => this.line(a.nodes)), least), out = [...used.keys()].map((n) => all[n]);
+    console.log(`   globe: ${shapes.length} shapes, ${shapes.reduce((a, s) => a + s.a.length, 0)} rings, ${out.length} arcs, ${out.flat().length} points`);
+    return { arcs: out.map(encodeArc), open: [...used].filter(([n]) => arcs[n].open).map(([, k]) => k), shapes };
   }
+}
+
+/** How much detail an area of so many km² keeps: the smallest triangle, in km². */
+const detail = (km2) => Math.min(DETAIL * Math.min(1, Math.max(0.1, Math.sqrt(km2) / 700)), km2 / 120);
+
+/** The same data for rivers, lakes, mountains and islands: every line and every ring is an arc of its own. `feats`: [{ key, geometry }], `lines`: they are lines. */
+export function onLand(feats, lines) {
+  const items = new Map(), arcs = [], least = [];
+  for (const { key, geometry: g } of feats) (items.get(key) ?? items.set(key, []).get(key)).push(...(lines ? (g.type === 'LineString' ? [g.coordinates] : g.coordinates).map((l) => [l, 0]) : polygons(g).flatMap((p) => p.map((r, i) => [r, i ? -1 : 1]))));
+  const shapes = [...items].map(([id, list]) => {
+    const sized = list.map(([l, sign]) => ({ l, km2: sign * size(l) })), most = Math.max(...sized.map((q) => q.km2)), km2 = Math.round(sized.reduce((a, q) => a + q.km2, 0));
+    const keep = lines ? sized : sized.filter((q) => Math.abs(q.km2) >= Math.min(PIECE, most * 0.02)), rings = keep.map((q) => q.l);
+    return { id, a: rings.map((l) => { least.push(lines ? RIVER : detail(most)); return [arcs.push(l) - 1]; }), ...(lines ? {} : { km2 }), rings };
+  }), out = simple(arcs, least);
+  for (const s of shapes) { const others = shapes.filter((o) => o !== s).map((o) => o.rings); s.at = lines ? halfway(s.rings, others.flat()) : inner(s.rings, others); }
+  for (const s of shapes) delete s.rings;
+  console.log(`   globe: ${shapes.length} shapes, ${out.length} lines, ${out.flat().length} points`);
+  return { arcs: out.map(encodeArc), shapes };
+}
+/** A place on the longest line, near its middle, but away from the other rivers: Euphrates and Tigris almost meet halfway. */
+function halfway(lines, others) {
+  const far = ([a, b], [c, d]) => Math.hypot(turn(c - a) * Math.cos(((b + d) / 2) * RAD), d - b), long = (l) => l.reduce((sum, p, i) => sum + (i ? far(l[i - 1], p) : 0), 0);
+  const l = lines.reduce((a, b) => (long(b) > long(a) ? b : a)), all = long(l), points = others.flat(); let best = [-1e9], sum = 0;
+  for (let i = 1; i < l.length; i++) {
+    const d = far(l[i - 1], l[i]);
+    for (let n = Math.ceil((sum / all) * 40); n <= ((sum + d) / all) * 40; n++) { // at every fortieth of the way
+      if (n < 9 || n > 31 || !d) continue;
+      const t = (n / 40) * all - sum, p = l[i].map((v, k) => l[i - 1][k] + ((v - l[i - 1][k]) * t) / d), score = Math.min(2, ...points.map((q) => far(p, q))) - Math.abs(n / 20 - 1) * 1.2;
+      if (score > best[0]) best = [score, p];
+    }
+    sum += d;
+  }
+  return best[1].map((v) => Math.round(v * 100) / 100);
 }
 
 /** km² of a sea. If its rings go around the globe once in all, the north pole lies in it; the south pole is land. */
@@ -132,22 +162,34 @@ function size(r) {
   return Math.abs(x) > 180 ? 1e8 : Math.abs(a / 2) * EARTH;
 }
 
-/** The point inside that is furthest from the border: the best place for a name. Not for seas around a pole. */
-function inner(rings) {
+/** The point inside that is furthest from the border: the best place for a name. Not for seas around a pole. With `others`, shapes that may overlap with this one, it
+    doesn't lie in them, and of all the points far enough inside it is the one closest to the middle. */
+function inner(rings, others) {
   const main = rings.reduce((a, b) => (size(b) > size(a) ? b : a)), x0 = main[0][0], flat = rings.map((r) => { let x = x0 + turn(r[0][0] - x0); return r.map(([a, b], i) => { if (i) x += turn(a - r[i - 1][0]); return [x, b]; }); });
   const own = flat[rings.indexOf(main)], close = flat.map((r) => r.flatMap(([x, y], i) => { const [a, b] = r[i - 1] ?? [x, y], n = Math.ceil(Math.hypot(x - a, y - b) / 0.2) || 1; return Array.from({ length: n }, (_, k) => [a + ((x - a) * (k + 1)) / n, b + ((y - b) * (k + 1)) / n]); })); // points along long edges as well
-  const xs = own.map((p) => p[0]), ys = own.map((p) => p[1]), box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], edge = close.flat();
-  const inside = (x, y) => { let c = false; for (const r of flat) for (let i = 1; i < r.length; i++) { const [a, b] = r[i - 1], [d, e] = r[i]; if (b > y !== e > y && x < ((a - d) * (y - e)) / (b - e) + d) c = !c; } return c; };
-  let best = [-1], step = Math.max(box[2] - box[0], box[3] - box[1]) / 28, from = box;
+  const xs = own.map((p) => p[0]), ys = own.map((p) => p[1]), box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  const within = (rings, x, y) => { let c = false; for (const r of rings) for (let i = 1; i < r.length; i++) { const [a, b] = r[i - 1], [d, e] = r[i]; if (b > y !== e > y && x < ((a - d) * (y - e)) / (b - e) + d) c = !c; } return c; };
+  const near = (others ?? []).filter((o) => o.some((r) => r.some(([x, y]) => x > box[0] && x < box[2] && y > box[1] && y < box[3]))), edge = [...close, ...near.flat()].flat(), inside = (x, y) => within(flat, x, y) && !near.some((o) => within(o, x, y));
+  let best = [-1], step = Math.max(box[2] - box[0], box[3] - box[1]) / (others ? 60 : 28), from = box;
   for (let n = 0; n < 3; n++) { // three times, each time closer around the best one
+    const all = [];
     for (let x = from[0] + step / 2; x < from[2]; x += step) for (let y = from[1] + step / 2; y < from[3]; y += step) {
       if (!inside(x, y)) continue;
       const c = Math.cos(y * RAD); let d = 1e9;
       for (const [a, b] of edge) { const q = (a - x) ** 2 * c * c + (b - y) ** 2; if (q < d) d = q; }
       if (d > best[0]) best = [d, x, y];
+      all.push([d, x, y]);
+    }
+    if (best[0] < 0) break;
+    if (others) {
+      let a = 0, x = 0, y = 0; for (let i = 1; i < own.length; i++) { const w = own[i - 1][0] * own[i][1] - own[i][0] * own[i - 1][1]; a += w * 3; x += (own[i - 1][0] + own[i][0]) * w; y += (own[i - 1][1] + own[i][1]) * w; }
+      const c = Math.cos((y / a) * RAD), off = ([, p, q]) => Math.hypot((p - x / a) * c, q - y / a);
+      best = all.filter((p) => p[0] > best[0] * 0.4).reduce((p, q) => (off(q) < off(p) ? q : p)); // squared: at least 63 % as far from the border
+      break;
     }
     from = [best[1] - step, best[2] - step, best[1] + step, best[2] + step]; step /= 5;
   }
+  if (best[0] < 0) return near.length ? inner(rings, []) : main[0];
   return [Math.round(turn(best[1]) * 100) / 100, Math.round(best[2] * 100) / 100];
 }
 
