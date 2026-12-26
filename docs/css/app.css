@@ -103,6 +103,8 @@ section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .legend i.new { background: var(--land); }
 .legend i.scale { width: 92px; }
 .links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.links button { padding: 0 8px; }
+.links small { white-space: nowrap; }
 .pick { display: grid; gap: 8px; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 14px; }
 dt { color: var(--dim); }
