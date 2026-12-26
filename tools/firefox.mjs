@@ -12,7 +12,7 @@ const PREFS = {
   'extensions.getAddons.cache.enabled': false, 'network.captive-portal-service.enabled': false, 'network.connectivity-service.enabled': false, 'signon.rememberSignons': false, 'browser.safebrowsing.update.enabled': false,
 };
 
-/** `work` gets a page with open, size, run (JavaScript in the page), act (mouse, touch, keys) and shot. After `minutes` it gives up: with too many browsers starting at once some never answer. */
+/** `work` gets a page with open, size, before (runs in every page before its own code), run (JavaScript in the page), act (mouse, touch, keys) and shot. After `minutes` it gives up: with too many browsers starting at once some never answer. */
 export async function browser(exe, work, { offline = false, profile = fs.mkdtempSync(path.join(os.tmpdir(), 'map-trainer-firefox-')), port = 9000 + Math.floor(Math.random() * 900), minutes = 4 } = {}) {
   fs.mkdirSync(profile, { recursive: true });
   const prefs = { ...PREFS, ...(offline ? { 'network.proxy.type': 1, 'network.proxy.http': '127.0.0.1', 'network.proxy.http_port': 9, 'network.proxy.ssl': '127.0.0.1', 'network.proxy.ssl_port': 9, 'network.proxy.no_proxies_on': '' } : { 'network.proxy.type': 0 }) };
@@ -35,6 +35,7 @@ export async function browser(exe, work, { offline = false, profile = fs.mkdtemp
       about: `${c.browserName} ${c.browserVersion}`,
       size: (width, height) => send('browsingContext.setViewport', { context, viewport: { width, height } }),
       open: (url) => send('browsingContext.navigate', { context, url, wait: 'complete' }),
+      before: (body) => send('script.addPreloadScript', { functionDeclaration: body }),
       reload: () => send('browsingContext.reload', { context, wait: 'complete' }),
       shot: async (file) => fs.writeFileSync(file, Buffer.from((await send('browsingContext.captureScreenshot', { context })).data, 'base64')),
       run: async (body) => {

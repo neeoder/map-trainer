@@ -193,7 +193,7 @@ export async function everything(lang, { only = null, naming = 'type', globe = f
 export async function learn({ minutes = 30, skill = 0.3, lang = 'de', naming = 'type', think = 3500, topic = null, slip = 0.1, grow = 0.28, globe = store.globe } = {}) {
   Object.assign(store, { lang, naming, minutes, voice: false, globe }); ui.lang = lang; save();
   location.hash = topic ? `#topic/${topic}` : '#'; await wait(150); where = `${lang} first page`; look();
-  press('.start'); await wait(60);
+  press('.start'); await wait(60); for (let i = 0; i < 60 && !trainer.quiz; i++) await wait(50); // it waits for the other devices
   const seen = new Map(), t0 = perf(), forms = {}; let n = 0, slips = 0, mixups = 0, parked = 0;
   while (trainer.quiz && !trainer.quiz.closed && n < 3000) {
     const quiz = trainer.quiz, { q } = quiz;
@@ -262,7 +262,7 @@ export async function pages(lang, { topics = trainer.topics, globe = false, lit 
       const [[x0, y0], [x1, y1]] = map.view.globe ? [[mid[0] - k, mid[1] - k], [mid[0] + k, mid[1] + k]] : [map.toScreen(b[0], b[1]), map.toScreen(b[2], b[3])];
       if (Math.max((x1 - x0) / f.w, (y1 - y0) / f.h) < 0.8) bad('the section fills only a small part of the map');
       if (Math.abs((x0 + x1) / 2 - f.x - f.w / 2) > f.w * 0.08 || Math.abs((y0 + y1) / 2 - f.y - f.h / 2) > f.h * 0.08) bad('the section is not in the middle');
-      const st = (t.kind === 'country' && topics.find((x) => x.id === `st-${v}`)) || t, home = map.lastFrame;
+      const st = (t.kind === 'country' && trainer.topics.find((x) => x.id === `st-${v}`)) || t, home = map.lastFrame;
       if (lit) for (const i of st.items) if (anchorOf(map, st, i) && !partsOf(map, st, i).every((p) => map.paint.has(p))) bad(`${i} is not highlighted`);
       if (lit) names(st);
       const spot = (i) => (st.kind === 'set' ? map.anchor(st.things[i].set[0]) : anchorOf(map, st, i)), inside = ([x, y, facing = 1]) => facing > 0.3 && x > f.x + 6 && x < f.x + f.w - 6 && y > f.y + 6 && y < f.y + f.h - 6;
@@ -277,6 +277,7 @@ export async function pages(lang, { topics = trainer.topics, globe = false, lit 
         const who = map.nameAt(...map.toScreen(...a)) ?? map.hit(...map.toScreen(...a)), named = who !== i && map.nameAt(...map.toScreen(...a)); if (named) covered++; // a tap on a name means that place, also on top of another one
         tap(map.toScreen(...a)); await wait(20); taps++; map.render();
         if (lit) names(st);
+        if (!['set', 'cont'].includes(st.kind) && !st.things[who]) { bad(`${i}: a tap on its place hits ${who} (${location.hash}, ${map.view.id ?? ''}, ${JSON.stringify([a, map.toScreen(...a), map.cam.k])})`); continue; }
         if (!['set', 'cont'].includes(st.kind) && !$('#card .sol')?.textContent.includes(name(st.things[who]))) bad(`${i}: the card shows "${$('#card .sol')?.textContent}" instead of ${who}`);
         if (named) { look(); continue; }
         const [x, y, facing = 1] = map.toScreen(...a), g = map.free();

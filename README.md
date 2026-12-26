@@ -11,7 +11,7 @@ Learn to point out and name countries, capitals, flags and states on the map: <h
 - Free practice, a final test and filling an empty map from memory. A pause button stops the clock.
 - A map to look around: it shows what you know, or everything of a topic with borders and names. Its search finds any place in both languages, also with a small typo.
 - The topics can be dragged into any order on the first page; Learn follows it
-- Works on phones and offline. Your progress stays on your device and can be moved by QR code or link.
+- Works on phones and offline. Your progress stays on your device. If you like, several devices keep each other up to date over a gist in your own GitHub account; it can also be moved once by QR code or link.
 
 ## How it is made
 
@@ -23,9 +23,11 @@ npm ci --ignore-scripts
 node serve.mjs            # try the site on http://localhost:8796
 node test-learn.mjs       # simulated learner
 node test-link.mjs        # progress to link and back
+node test-sync.mjs        # several devices learn, are offline and upload at the same moment
 node check-answers.mjs    # typed names in both languages
 node check-hooks.mjs      # directions in the memory hints
 node play-firefox.mjs     # answers every question, opens every page and searches every place in Firefox
+node play-sync.mjs        # two browsers keep each other up to date over a stand-in for GitHub
 node build-site.mjs       # after every change: offline list and version
 ```
 

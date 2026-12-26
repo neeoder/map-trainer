@@ -1,14 +1,37 @@
 // Progress and settings, kept in this browser. Also turns the progress into a short code and back.
 // `order` (only if it was changed): { section: [topic, ...] }.
-const KEY = 'map-trainer';
-const blank = () => ({ v: 1, lang: (globalThis.navigator?.language ?? 'en').startsWith('de') ? 'de' : 'en', minutes: 30, naming: 'auto', voice: false, on: {}, globe: { cont: true, other: false, sea: true, land: true }, lit: false, names: true, smooth: false, facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {} });
+// For the other devices: `at` when a setting or a note was changed, `wiped` when everything was deleted, `parts` what they counted, `dev` this one's name.
+import { SHARED } from './sync.js';
+import { asked } from './learn.js';
+
+export const KEY = 'map-trainer';
+const blank = () => ({ v: 1, lang: (globalThis.navigator?.language ?? 'en').startsWith('de') ? 'de' : 'en', minutes: 30, naming: 'auto', voice: false, on: {}, globe: { cont: true, other: false, sea: true, land: true }, lit: false, names: true, smooth: false, facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {}, at: {}, wiped: 0, parts: {} }); // and `dev`, once it is connected with others
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } };
 
 const saved = read();
 export const store = Object.assign(blank(), saved, { globe: { ...blank().globe, ...saved.globe } });
 export let broken = false; // true if the browser refuses to store anything
-export function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); broken = false; } catch { broken = true; } }
-export function reset() { Object.assign(store, { facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {} }); save(); }
+
+let written = '', told = () => {}, seen;
+const look = () => new Map([...SHARED.map((k) => [k, JSON.stringify(store[k])]), ...Object.entries(store.notes).map(([k, n]) => [`n:${k}`, n])]);
+seen = look();
+const write = () => { const text = JSON.stringify(store); if (text === written && !broken) return false; try { localStorage.setItem(KEY, text); written = text; broken = false; } catch { broken = true; } return true; };
+export function save() {
+  const now = look();
+  for (const k of new Set([...now.keys(), ...seen.keys()])) if (now.get(k) !== seen.get(k)) store.at[k] = Math.max(Date.now(), (store.at[k] ?? 0) + 1); // later than the change before it, even if that came from a device whose clock is fast
+  seen = now;
+  if (write()) told();
+}
+/** Tells `f` whenever something was changed on this device. */
+export const watch = (f) => { told = f; };
+/** Puts in what another device did, so nothing of it counts as changed here. */
+export function settle(f) { f(store); seen = look(); write(); }
+/** Another tab of this browser has saved something. */
+export function reread() { const other = read(); delete store.order; Object.assign(store, blank(), other); seen = look(); written = JSON.stringify(store); }
+export function reset() {
+  Object.assign(store, { facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {}, parts: {}, wiped: Math.max(Date.now(), store.wiped + 1) });
+  save();
+}
 
 // ---- transfer code: four bits for every fact, then the own memory hooks
 
@@ -17,9 +40,9 @@ const unpack = (n, t) => (!n ? null : n < 4 ? { s: 1, ok: n - 1, r: 0, t, m: 0, 
 const rank = (f) => (!f?.s ? 0 : f.s === 1 ? 1 + f.ok : 10 + f.r * (f.k ? 3 : 1));
 const sorted = (t) => [...t.items].sort();
 const hash = (list) => { let h = 7; for (const c of list.join()) h = (h * 31 + c.charCodeAt(0)) & 0xffff; return h; };
-const stream = async (bytes, S) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(S)).arrayBuffer());
-const toText = (b) => btoa(Array.from(b, (x) => String.fromCharCode(x)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const toBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+export const stream = async (bytes, S) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(S)).arrayBuffer());
+export const toText = (b) => btoa(Array.from(b, (x) => String.fromCharCode(x)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export const toBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
 export async function encode(topics, facts, notes = {}) {
   const out = [2], used = topics.filter((t) => t.items.some((i) => facts[`${t.id}:${i}`]?.s));
@@ -53,7 +76,7 @@ export async function decode(topics, code) {
 /** Takes over whatever is further along; nothing is lost on either side. */
 export function merge(own, other) {
   let better = 0;
-  for (const [k, f] of Object.entries(other.facts)) if (rank(f) > rank(own.facts[k])) { own.facts[k] = { ...f, m: own.facts[k]?.m ?? 0 }; better++; }
+  for (const [k, f] of Object.entries(other.facts)) if (rank(f) > rank(own.facts[k])) { own.facts[k] = { ...f, m: own.facts[k]?.m ?? 0, n: asked(own.facts[k]) + 1, u: Date.now() }; better++; }
   for (const [k, n] of Object.entries(other.notes ?? {})) if (!own.notes[k] && typeof n === 'string') own.notes[k] = n.slice(0, 140);
   return better;
 }

@@ -10,7 +10,8 @@ import { Quiz, showMap, partsOf, anchorOf, onGlobe, viewButton, zoomButtons, bes
 import { WHOLE, toPlace } from './globe.js';
 import { Fill, sectionOf } from './fill.js';
 import { store, save, reset, broken } from './store.js';
-import { movePage, moveAction, importFrom } from './move.js';
+import { movePage, moveAction, importFrom, pairPage, syncState, tellState } from './move.js';
+import { begin, sync, syncing, linked, stuck } from './gist.js';
 import { namesOf } from './names.js';
 import { Search, closeUp } from './search.js';
 import { orderPage, orderAction, listen, grip } from './order.js';
@@ -63,7 +64,8 @@ function home() {
   page(`${header('Map Trainer')}
     ${p.list.length ? `<button class="total" data-do="go" data-v="#stats"><span>${tr(`<b>${num(p.sum.can)}</b> of ${num(p.sum.all)} known`, `<b>${num(p.sum.can)}</b> von ${num(p.sum.all)} gekonnt`)}</span><span>${percent(p.sum.can, p.sum.all)}${tr('%', ' %')}</span>${bar(p.sum)}</button>` : ''}
     <section>${head}</section>
-    <nav class="links">${link('#map', tr('Look around', 'Umsehen'))}${link('#stats', tr('Statistics', 'Statistik'))}${link('#move', tr('Move', 'Übertragen'))}${link('#settings', tr('Settings', 'Optionen'))}</nav>
+    <nav class="links">${link('#map', tr('Look around', 'Umsehen'))}${link('#stats', tr('Statistics', 'Statistik'))}${link('#move', `${tr('Devices', 'Geräte')}${linked() ? ` <small class="dim" data-sync="short">${syncState(true)}</small>` : ''}`)}${link('#settings', tr('Settings', 'Optionen'))}</nav>
+    ${stuck() ? `<p class="warnline">${tr('Your devices are not kept up to date any more. “Devices” says why.', 'Deine Geräte gleichen sich nicht mehr ab. Unter „Geräte“ steht, warum.')}</p>` : ''}
     ${broken ? `<p class="warnline">${tr('This browser does not store anything, so your progress will be lost.', 'Dieser Browser speichert nichts, dein Fortschritt geht verloren.')}</p>` : ''}
     <section><div class="head"><h2>${tr('Topics', 'Themen')}</h2><button class="link" data-do="go" data-v="#order">${tr('Change the order', 'Reihenfolge ändern')}</button></div>${legend()}</section>
     <div class="order">${SECTIONS.map(list).join('')}</div>`);
@@ -109,7 +111,7 @@ function settings() {
     <section><h2>${tr('On the globe instead of the flat map', 'Auf dem Globus statt auf der flachen Karte')}</h2>${[['cont', tr('Continents', 'Kontinente')], ['sea', tr('Oceans and seas', 'Ozeane und Meere')], ['land', tr('Cities, mountains, rivers, islands and lakes', 'Städte, Gebirge, Flüsse, Inseln und Seen')], ['other', tr('Countries, capitals, flags and regions', 'Länder, Hauptstädte, Flaggen und Regionen')]].map(([k, n]) => `<button class="switch" role="switch" aria-checked="${!!store.globe[k]}" data-do="globe" data-v="${k}">${n}</button>`).join('')}<p class="small dim">${tr('The button beside a question, on the first page and in Look around does the same.', 'Der Knopf neben einer Frage, auf der Startseite und beim Umsehen macht dasselbe.')}</p></section>
     <section><h2>${tr('Colours for what you know', 'Farben für das, was du kannst')}</h2><button class="switch" role="switch" aria-checked="${!!store.smooth}" data-do="smooth">${tr('Colour gradient instead of three fixed colours', 'Farbverlauf statt drei fester Farben')}</button>${legend()}<p class="small dim">${store.smooth ? tr('The better you know a place, the greener it gets: with every right answer, and a little less with every miss.', 'Je besser du einen Ort kannst, desto grüner wird er: mit jeder richtigen Antwort, und mit jedem Fehler etwas weniger.') : tr('On the maps, in the bars and in the statistics.', 'Auf den Karten, in den Balken und in der Statistik.')}</p></section>
     <section><h2>${tr('Voice', 'Stimme')}</h2><button class="switch" role="switch" aria-checked="${!!store.voice}" data-do="voice">${tr('Read every answer aloud', 'Jede Antwort vorlesen')}</button>${canSpeak() ? '' : `<p class="warnline">${tr('This device has no English voice.', 'Dieses Gerät hat keine deutsche Stimme.')}</p>`}</section>
-    <section><h2>${tr('Progress', 'Fortschritt')}</h2><p>${tr('It is stored only in this browser.', 'Er liegt nur in diesem Browser.')}</p><nav class="links">${link('#move', tr('Move or back up', 'Übertragen, sichern'))}<button data-do="reset">${tr('Delete everything', 'Alles löschen')}</button></nav><p class="warnline" id="sure" hidden>${tr('This cannot be undone. Press again to delete all progress.', 'Das lässt sich nicht rückgängig machen. Noch mal drücken, um alles zu löschen.')}</p></section>
+    <section><h2>${tr('Progress', 'Fortschritt')}</h2><p>${linked() ? tr('It is stored in this browser and in your GitHub account.', 'Er liegt in diesem Browser und in deinem GitHub-Konto.') : tr('It is stored only in this browser.', 'Er liegt nur in diesem Browser.')}</p><nav class="links">${link('#move', tr('Devices, backup', 'Geräte, Sicherung'))}<button data-do="reset">${tr('Delete everything', 'Alles löschen')}</button></nav><p class="warnline" id="sure" hidden>${linked() ? tr('This deletes all progress on every connected device. Press again to do it.', 'Das löscht den Fortschritt auf allen verbundenen Geräten. Noch mal drücken, um alles zu löschen.') : tr('This cannot be undone. Press again to delete all progress.', 'Das lässt sich nicht rückgängig machen. Noch mal drücken, um alles zu löschen.')}</p></section>
     <section><h2>${tr('About', 'Über')}</h2><p class="small dim">${tr('Borders and places: Natural Earth. Flags: flag-icons by Panayiotis Lipiridis (MIT), those of the states from Wikimedia Commons. Font: Geist (OFL). 197 countries: the 193 members of the United Nations plus Vatican City, Palestine, Kosovo and Taiwan.', 'Grenzen und Orte: Natural Earth. Flaggen: flag-icons von Panayiotis Lipiridis (MIT), die der Bundesstaaten und Bundesländer von Wikimedia Commons. Schrift: Geist (OFL). 197 Länder: die 193 Mitglieder der Vereinten Nationen und dazu Vatikanstadt, Palästina, Kosovo und Taiwan.')}</p></section>`);
   background(topic('place'));
 }
@@ -249,9 +251,14 @@ const finder = new Search(root, () => looking?.topic, ({ t, item }) => {
 
 // ---- starting and ending
 
-function start(mode, t, repeat = false) {
+function start(mode, t, repeat = false, waited = false) {
   const region = (id) => { const v = document.getElementById(id).value; return regions(t).find((r) => r[0] === v)[2]; };
   let engine, section;
+  if (mode === 'learn' && syncing() && !waited) { // so that nothing is asked that was just learned on another device
+    const here = location.hash;
+    for (const b of root.querySelectorAll('[data-do=learn], [data-do=repeat]')) b.disabled = true;
+    return Promise.race([syncing(), new Promise((r) => setTimeout(r, 2000))]).then(() => { if (location.hash === here && !quiz) start(mode, t, repeat, true); });
+  }
   if (mode === 'learn') {
     const list = t ? [t] : topics.filter(isOn);
     if (!list.length) return;
@@ -273,10 +280,10 @@ function play() {
   root.innerHTML = '';
   if (mode === 'fill') {
     const practise = (items) => { quiz = null; pending = { mode: 'practice', engine: new Practice({ topic: t, items, form: 'mix' }), t }; play(); };
-    quiz = new Fill({ root, map, topic: t, items: engine.items, section, onPractise: practise, onEnd: () => { quiz = null; if (location.hash === '#go') location.replace(`#topic/${t.id}`); } });
+    quiz = new Fill({ root, map, topic: t, items: engine.items, section, onPractise: practise, onEnd: () => { quiz = null; sync(); if (location.hash === '#go') location.replace(`#topic/${t.id}`); } });
     return quiz.next().catch(fail);
   }
-  quiz = new Quiz({ root, map, engine, mode, onEnd: () => { quiz = null; result = { mode, engine, t }; if (location.hash === '#go') location.replace('#done'); } });
+  quiz = new Quiz({ root, map, engine, mode, onEnd: () => { quiz = null; sync(); result = { mode, engine, t }; if (location.hash === '#go') location.replace('#done'); } });
   quiz.next().catch(fail);
   if (mode === 'learn' && engine.s.n === 0 && !engine.q) quiz = null;
 }
@@ -284,9 +291,10 @@ function play() {
 function route() {
   const [where, a, b] = location.hash.slice(1).split('/'), old = root.querySelector('.page');
   tops = { '': tops[''], ...(old && { [old.dataset.at]: old.scrollTop }) };
-  if (where !== 'go' && quiz) quiz.finish(true);
+  if (where !== 'go') { pending = null; if (quiz) quiz.finish(true); }
   hush();
   if (where !== 'map') { map.onTap = () => {}; chosen = looking = null; }
+  if (where.startsWith('pair=')) { page(pairPage(header, where.slice(5))); return background(topic('place')); }
   if (where.startsWith('t=')) return importFrom(where.slice(2), () => go('#move'));
   ({ '': home, topic: () => topicPage(a), settings, stats: () => { page(statsPage(header, isOn)); background(plan().next ?? topic('place')); }, map: () => mapPage(a, b).catch(fail), go: play, done: donePage, move: () => { page(movePage(header)); background(topic('place')); }, order: () => { page(orderPage(header, isOn)); background(plan().next ?? topic('place')); } }[where] ?? home)();
 }
@@ -342,8 +350,15 @@ addEventListener('hashchange', route);
 addEventListener('resize', () => { if (!quiz && !location.hash.startsWith('#map')) route(); });
 addEventListener('pagehide', save);
 
+/** Another device or another tab knew more: shows it, unless something is being typed, dragged or looked at on the map. */
+function news() {
+  ui.lang = store.lang; document.documentElement.lang = ui.lang; arrange(store.order); useColours();
+  if (quiz || pending || root.querySelector('.held') || location.hash.startsWith('#map') || document.activeElement?.matches('input, select')) return;
+  route();
+}
+
 ui.lang = store.lang; document.documentElement.lang = ui.lang;
-load().then(() => { arrange(store.order); route(); if (Object.values(store.globe).some(Boolean)) loadView('globe').catch(() => {}); }, fail);
+load().then(() => { arrange(store.order); route(); begin({ busy: () => !!(quiz || pending), news, told: tellState }); if (Object.values(store.globe).some(Boolean)) loadView('globe').catch(() => {}); }, fail);
 loadHooks();
 if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.trainer = { map, store, topics, finder, count: counting, get quiz() { return quiz; }, typing }; // for tests in the console

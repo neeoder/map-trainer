@@ -7,6 +7,7 @@
 //   k   1 if it was known at first contact (then a single re-check is enough)
 //   t   time of the last answer that counted
 //   n   how often it was asked, m how often it was missed, w the usual thinking time in ms (only for the statistics)
+//   u   time of the last change, for the other devices
 export const NEED = 3;
 const HOUR = 3600e3;
 const GAPS = [3, 6, 15]; // other questions in between: after a miss, after the first, after the second right answer
@@ -27,7 +28,7 @@ export const dueAt = (f) => (f?.s !== 2 || f.r >= passes(f) ? Infinity : f.k || 
 export const isDue = (f, now) => now >= dueAt(f);
 /** How often it was asked. Progress from before this was counted: at least the right answers and the misses. */
 export const asked = (f) => f?.n ?? (f ? (f.k ? 1 : f.ok) + f.r + f.m : 0);
-const note = (f, right, ms) => { f.n = asked(f) + 1; if (!right) f.m++; else if (ms) f.w = Math.round(f.w ? f.w * 0.6 + ms * 0.4 : ms); };
+const note = (f, right, ms, now) => { f.u = now; f.n = asked(f) + 1; if (!right) f.m++; else if (ms) f.w = Math.round(f.w ? f.w * 0.6 + ms * 0.4 : ms); };
 export const pairKey = (topic, a, b) => `${topic}:${[a, b].sort().join('|')}`;
 const split = (key) => { const i = key.indexOf(':'); return [key.slice(0, i), key.slice(i + 1)]; };
 
@@ -142,7 +143,7 @@ export class Sitting {
     const f = (facts[q.key] ??= { s: 0, ok: 0, r: 0, t: 0, m: 0, k: 0 });
     let o = s.open.get(q.key);
     const good = right && !slow, due = isDue(f, now);
-    note(f, right, Math.min(ms, 60000));
+    note(f, right, Math.min(ms, 60000), now);
 
     if (q.phase === 'recheck') {
       s.stats.checked++;
@@ -174,7 +175,7 @@ export class Sitting {
     }
     // tapping the right country for a capital or flag also proves that its place is known
     if (right && q.form === 'tap' && q.place && isDue(facts[q.place], now)) {
-      facts[q.place].r++; facts[q.place].t = now; s.stats.checked++; s.stats.checkedRight++;
+      facts[q.place].r++; facts[q.place].t = facts[q.place].u = now; s.stats.checked++; s.stats.checkedRight++;
       s.old = s.old.filter((k) => k !== q.place);
     }
     if (!right && given && given !== q.item && q.topic.items.includes(given)) {
@@ -220,7 +221,7 @@ export class Test {
   answer({ right, ms = 0, given = null }) {
     this.results.push({ item: this.q.item, right, given }); this.i++;
     const f = (this.facts[this.q.key] ??= { s: 0, ok: 0, r: 0, t: 0, m: 0, k: 0 }), now = this.now();
-    note(f, right, Math.min(ms, 60000));
+    note(f, right, Math.min(ms, 60000), now);
     if (!right) { if (f.s) Object.assign(f, { s: 1, ok: 0, r: 0, k: 0, t: now }); }
     else if (isDue(f, now)) { f.r++; f.t = now; }
     else if (!f.s) Object.assign(f, { s: 2, ok: NEED, k: 1, t: now });
