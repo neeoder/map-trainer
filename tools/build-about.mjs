@@ -1,9 +1,11 @@
-// Languages, currencies, population, neighbours and memberships: docs/data/about.json.
+// Languages, currencies, population, area, time zones, neighbours and memberships: docs/data/about.json.
 // Usage: node build-about.mjs
 import fs from 'node:fs';
 import { topology } from 'topojson-server';
 import { neighbors } from 'topojson-client';
 import { FACTS, LANGUAGES, CURRENCIES, POPULATION, EU, NATO, EURO, UNCLEAR_BORDERS, MORE_BORDERS } from './content/about.mjs';
+import { AREA } from './content/area.mjs';
+import { home, normal, several } from './build-zones.mjs';
 import { countryFeatures } from './build-maps.mjs';
 
 const table = (t, more) => Object.fromEntries(t.trim().split('\n').map((l) => { const [k, en, de, alt] = l.split('|'); const o = { en, de }, list = [...(alt?.split(';') ?? []), ...(more?.(en, de) ?? [])].filter((x) => x && x !== en && x !== de); if (list.length) o.alt = [...new Set(list)]; return [k, o]; }));
@@ -30,9 +32,10 @@ const others = (id) => [...coast].filter(([k]) => k !== id && !next.get(id).has(
 
 for (const line of FACTS.trim().split('\n')) {
   const [id, langs, curs] = line.split(' '), list = langs.split(',');
-  const o = (out.c[id] = { p: people[id], l: list.filter((l) => !/[+*]/.test(l)), c: curs.split(',') });
+  const o = (out.c[id] = { p: people[id], a: AREA[id], z: normal(home[id]), l: list.filter((l) => !/[+*]/.test(l)), c: curs.split(',') });
   const work = list.filter((l) => l.endsWith('*')).map((l) => l.slice(0, -1)), more = list.find((l) => l.startsWith('+'));
   if (work.length) o.w = work;
+  if (several(id)?.length > 1) o.zs = several(id);
   if (more) o.more = +more;
   const n = [...next.get(id)].sort(); if (n.length) { o.n = n; o.o = others(id); }
   if (unclear.get(id).length) o.x = unclear.get(id);

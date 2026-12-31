@@ -144,6 +144,56 @@ async function realTools(p) {
   return h.failed;
 }
 
+/** The time zones and the refreshing of what was learned long ago. */
+async function realNew(p, lang) {
+  const h = hands(p), { check, js, state, middle, open } = h, text = (sel) => js(`return JSON.stringify(document.querySelector('${sel}')?.innerText ?? '');`);
+  await js(`document.querySelector('[data-do=lang][data-v=${lang}]').click(); await wait(300); return '1';`);
+  for (const kind of ['mouse', 'touch']) for (const globe of [false, true]) {
+    const click = async ([x, y], ms = 400) => { await p.act(point('one', kind, [['move', x, y], ['down'], ['up']])); await wait(ms); }, how = `${kind}, ${globe ? 'globe' : 'flat'}`;
+    await js(`if (q && !q.closed) q.finish(true); Object.assign(trainer.store, { names: false, globe: { other: ${globe} } }); map.turned = null; return "1";`);
+    await open('#'); await open('#map/zone'); await wait(500);
+    const cam = () => js('return JSON.stringify([map.cam.x, map.cam.y]);'), was = await cam(), handle = await js("const e = document.getElementById('hour'), b = e.getBoundingClientRect(); return JSON.stringify([b.left + 7 + (b.width - 14) * (+e.value / 1435), b.top + b.height / 2, b.left + 7, b.width - 14]);");
+    const to = Math.round(handle[2] + handle[3] / 4), steps = [1, 2, 3, 4].map((i) => ['move', Math.round(handle[0] + ((to - handle[0]) * i) / 4), Math.round(handle[1])]);
+    await p.act(point('one', kind, [['move', Math.round(handle[0]), Math.round(handle[1])], ['down'], ...steps, ['up']])); await wait(300);
+    const [hour, minute] = (await text('#when')).split(':').map(Number); check(Math.abs(hour * 60 + minute - 359) < 20 && String(await cam()) === String(was), `${how}: the slider can be dragged to about six o'clock (${await text('#when')}), the map stays`);
+    check(await js("return JSON.stringify(map.names.find((n) => n.id === 'PL' || n.id === 'FR').forms[0].text === document.getElementById('when').textContent);"), `${how}: the times on the map go along`);
+    await click(await js("const f = map.free(), p = map.names.filter((x) => x.id.startsWith('RU~')).map((n) => map.toScreen(...n.at[0])).find(([x, y, facing = 1]) => facing > 0.3 && x > f.x + 8 && x < f.x + f.w - 8 && y > f.y + 8 && y < f.y + f.h - 8 && /^RU/.test(map.nameAt(x, y) ?? map.hit(x, y))); return JSON.stringify(p.slice(0, 2));"), 700);
+    check(/Russland|Russia/.test(await text('#place')) && /1[01] /.test(await text('#place')) && await js('return JSON.stringify(map.zones.chosen.part != null);'), `${how}: a tap chooses one zone of Russia (${(await text('#place')).replace(/\n+/g, ' / ').slice(0, 90)})`);
+    await click(await middle('#tonow')); const d = new Date(); check(Math.abs((d.getHours() * 60 + d.getMinutes()) - (await text('#when')).split(':').reduce((a, b) => a * 60 + +b, 0)) < 2, `${how}: "Now" leads back`);
+    await click(await middle('[data-do=day]'), 1200); const one = await text('#when'); await wait(500); const two = await text('#when'); await click(await middle('[data-do=day]'), 300); const three = await text('#when'); await wait(400);
+    check(one !== two && three === await text('#when'), `${how}: the day passes by itself and stops (${one}, ${two}, ${three})`);
+    const still = await js("const e = document.getElementById('hour'), at = () => { const b = e.getBoundingClientRect(); return [b.x, b.y].map(Math.round).join(); }, was = at(), all = new Set(); for (let m = 0; m < 1440; m += 45) { e.value = m; e.dispatchEvent(new Event('input', { bubbles: true })); await wait(8); all.add(at()); } return JSON.stringify(all.size === 1 && all.has(was));"); check(still, `${how}: the slider stays in its place all day, whatever the card says`); await click(await middle('#tonow'));
+    // the strip of times
+    await js("location.hash = '#topic/zone'; await wait(300); document.querySelector('[data-do=practice]').click(); await wait(700); return '1';");
+    const cell = (right) => js(`const t = q.q.topic, c = [...document.querySelectorAll('[data-do=cell]')].find((b) => (+b.dataset.v === t.diff(q.q.item)) === ${right}), b = c.getBoundingClientRect(); return JSON.stringify([b.x + b.width / 2, b.y + b.height / 2]);`);
+    await click(await cell(true), 200); const good = (await state()).phase; await wait(2300); const next = (await state()).phase; await click(await cell(false), 300); check(good === 'right' && next === 'ask' && (await state()).phase === 'wrong' && /12:00|hier|here/.test(await text('.panel .sol')), `${how}: the strip of times takes right and wrong answers`);
+  }
+  // a phone that is turned: the same section must fill the room that is left then, in Look around, in a question and after a pause
+  const [w, h2] = await js('return JSON.stringify([innerWidth, innerHeight]);'), turn = async (on) => { await p.size(...(on ? [h2, w] : [w, h2])); await wait(500); };
+  if (w < 900) {
+    const fits = () => js("const f = map.free(), b = map.view.frames.all, { k, ox, oy } = map.cam, g = map.view.globe, [x0, y0, x1, y1] = g ? [f.x + f.w / 2 + ox - k, f.y + f.h / 2 + oy - k, f.x + f.w / 2 + ox + k, f.y + f.h / 2 + oy + k] : [...map.toScreen(b[0], b[1]), ...map.toScreen(b[2], b[3])]; return JSON.stringify(Math.max((x1 - x0) / f.w, (y1 - y0) / f.h) > 0.75 && Math.abs((x0 + x1) / 2 - f.x - f.w / 2) < f.w * 0.1 && Math.abs((y0 + y1) / 2 - f.y - f.h / 2) < f.h * 0.1 && f.w > 200 && f.h > 120);");
+    for (const [hash, globe] of [['#map/zone', false], ['#map/zone', true], ['#map/place/europe', false], ['#map/place', true]]) {
+      await js(`trainer.store.globe = { other: ${globe} }; map.turned = null; return '1';`); await open(hash); await wait(300); const one = await fits(); await turn(true); const two = await fits(); await turn(false); check(one && two && await fits(), `${hash}${globe ? ' on the globe' : ''} fits after the phone was turned, and turned back`);
+    }
+    const seen = () => js("const { anchorOf } = await import('/js/quiz.js'), f = map.free(), [x, y] = map.toScreen(...anchorOf(map, q.q.topic, q.q.item)); return JSON.stringify(x > f.x && x < f.x + f.w && y > f.y && y < f.y + f.h && f.h > 100);");
+    await js("trainer.store.globe = {}; return '1';"); await h.ask('HU', 'name'); await turn(true); const one = await seen(); await js('q.answer(false); await wait(200); return "1";'); await turn(false); const two = await seen();
+    await h.ask('HU', 'name'); await js("q.pause(); await wait(100); return '1';"); await turn(true); await js("q.pause(); await wait(200); return '1';"); const three = await seen(); await turn(false);
+    check(one && two && three, `a question keeps its place in sight when the phone is turned, also after a miss and during a pause (${[one, two, three]})`);
+    await js("location.hash = '#topic/place'; if (q && !q.closed) q.finish(true); await wait(300); document.getElementById('f-region').value = 'v-europe'; document.querySelector('[data-do=fill]').click(); await wait(500); trainer.quiz.pause(); await wait(100); return '1';"); await turn(true); await js("q.pause(); await wait(200); return '1';"); const four = await js("const f = map.free(); const b = map.lastFrame, [x0, y0] = map.toScreen(b[0], b[1]), [x1, y1] = map.toScreen(b[2], b[3]); return JSON.stringify(f.w > 200 && f.h > 200 && Math.max((x1 - x0) / f.w, (y1 - y0) / f.h) > 0.8 && x0 >= f.x && x1 <= f.x + f.w && y0 >= f.y && y1 <= f.y + f.h);"); await turn(false); check(four, 'so does filling the map'); await js("q.finish(); return '1';");
+  }
+  // refreshing: places that are solid but haven't been asked for weeks
+  await js("if (q && !q.closed) q.finish(true); trainer.store.naming = 'think'; trainer.store.globe = {}; trainer.store.facts = {}; const old = Date.now() - 25 * 864e5; trainer.topics.find((t) => t.id === 'place').items.slice(0, 30).forEach((i) => { trainer.store.facts['place:' + i] = { s: 2, ok: 3, r: 3, k: 0, m: 0, n: 6, t: old, w: 2000 }; }); return '1';");
+  await open('#stats'); check(/(Auffrischen|refresh)\s+30/i.test(await text('.page')), 'the statistics say what has to be refreshed');
+  await open('#'); check(/30 (aufzufrischen|to refresh)/.test(await text('.page')), 'so does the first page');
+  await js("document.querySelector('[data-do=fade]').scrollIntoView({ block: 'center' }); return '1';"); await p.act(point('one', 'touch', [['move', ...await middle('[data-do=fade]')], ['down'], ['up']])); await wait(900);
+  check(/Auffrischen|refresh/.test(await text('.tag')), `its button starts with them ("${await text('.tag')}")`);
+  const n = await js("let n = 0; while (!q.closed && n < 200) { q.answer(n !== 4); n++; clearTimeout(q.timer); if (q.phase === 'wrong') q.go(); else await q.next(); await wait(5); if (q.phase === 'mixup') q.go(); } return JSON.stringify(n);"); await wait(500);
+  check(n >= 30 && n < 60 && await js("const f = Object.values(trainer.store.facts); return JSON.stringify(f.length === 30 && f.filter((x) => x.r === 4).length === 29 && f.filter((x) => x.s === 2 && x.r === 1).length === 1 && f.every((x) => Date.now() - x.t < 1e6));"), `${n} questions refresh all 30, and nothing new comes`);
+  await open('#'); check(!/aufzufrischen|to refresh/.test(await text('.page')) && await js("return JSON.stringify(!document.querySelector('[data-do=fade]'));"), 'then nothing is left to refresh');
+  await js("trainer.store.facts = {}; trainer.store.naming = 'auto'; return '1';");
+  return h.failed;
+}
+
 const [, , exe, width = 412, height = 915, lang = 'de', part] = process.argv;
 if (!exe) { console.log('Usage: node tools/play-firefox.mjs <path to the browser> [width] [height] [de|en]'); process.exit(1); }
 await browser(exe, async (p) => {
@@ -153,6 +203,7 @@ await browser(exe, async (p) => {
   const does = (name) => !part || part === name;
   if (does('input')) console.log(`real input: ${await realInput(p)} failed`);
   if (does('tools')) console.log(`real input, names, search and pause: ${await realTools(p)} failed`);
+  if (does('new')) console.log(`real input, time zones and refreshing: ${await realNew(p, lang)} failed`);
   if (does('questions')) console.log('questions:', await run(`P.everything('${lang}')`));
   if (does('globe')) console.log('on the globe:', await run(`P.everything('${lang}', { globe: true, only: trainer.topics.filter((t) => t.layer || ['country', 'set', 'terr'].includes(t.kind)).map((t) => t.id) })`));
   for (const [name, globe, lit] of [['pages:flat', false, false], ['pages:lit', false, true], ['pages:globe', true, true]]) if (does('pages') || part === name) console.log(`pages, ${globe ? 'globe' : 'flat'}${lit ? ', everything highlighted' : ''}:`, await run(`P.pages('${lang}', { globe: ${globe}, lit: ${lit} })`));

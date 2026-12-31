@@ -45,8 +45,10 @@ export class MapView {
     this.onMove = onMove ?? (() => {});
     this.cam = { x: 5000, y: 3500, k: 0.05 };
     this.inset = { top: 0, right: 0, bottom: 0, left: 0 };
+    this.measure = null; // sets the inset again for the page that is shown; may return a place that has to stay in sight
     this.shapes = []; this.lakes = []; this.layer = null; this.view = null;
     this.paint = new Map(); // id -> { fill, line }: its colour, and its outline if it is the place that matters
+    this.zones = null; // the colours of the times of day, see zones.js
     this.lit = null; // everything is highlighted: { id, split }, see light()
     this.marks = []; // { x, y, color, r } drawn on top
     this.labels = []; // { x, y, text, color, side }
@@ -73,9 +75,17 @@ export class MapView {
     if (!box.width) return;
     const w = Math.round(box.width), h = Math.round(box.height), dpr = Math.min(window.devicePixelRatio || 1, 3);
     if (w === this.w && h === this.h && dpr === this.dpr) return;
+    const turned = this.w && w !== this.w; // a phone was turned, or the window became wider: the panels stand elsewhere now
     this.w = w; this.h = h; this.dpr = dpr;
     this.canvas.width = w * dpr; this.canvas.height = h * dpr;
+    if (turned) this.settle(); else if (this.lastFrame) this.fit(this.lastFrame, 0); else this.draw();
+  }
+
+  /** The panels stand elsewhere: shows the same section in the room that is left now. */
+  settle() {
+    const spot = this.measure?.();
     if (this.lastFrame) this.fit(this.lastFrame, 0); else this.draw();
+    if (spot) this.bring(spot, 0);
   }
 
   setColors(c) { this.colors = c; this.draw(); }
@@ -330,7 +340,7 @@ export class MapView {
     const k = cam.k * dpr, x0 = (f.x + f.w / 2) * dpr - cam.x * k, y0 = (f.y + f.h / 2) * dpr - cam.y * k; // the corner of the map on the screen
     // the colours of a layer and of the two halves of Russia lie below something else, so they belong to the first picture
     const low = ([id]) => (this.layer && this.layer.type !== 'dots') || this.halves.has(id), paint = [...this.paint], below = paint.filter(low);
-    const key = (list) => list.map(([id, p]) => [id, p.fill, p.line]).join(), what = [this.view.id, w, h, this.lit?.id, key(below)].join(), top = key(paint);
+    const key = (list) => list.map(([id, p]) => [id, p.fill, p.line]).join(), what = [this.view.id, w, h, this.lit?.id, this.zones?.key, key(below)].join(), top = key(paint);
     let p = this.picture;
     const place = () => { const r = k / p.k, x = x0 - p.x * r, y = y0 - p.y * r; return r === 1 ? [r, Math.round(x), Math.round(y)] : [r, x, y]; };
     const good = ([r, x, y]) => x <= 0 && y <= 0 && x + p.canvas.width * r >= w && y + p.canvas.height * r >= h && (r === 1 || (moving && r > 0.7 && r < 1.4));
@@ -358,10 +368,29 @@ export class MapView {
     if (this.sphere) g.fill(this.sphere); else if (!open) g.fillRect(edge[0], edge[1], edge[2] - edge[0], edge[3] - edge[1]);
     const see = [-x / k, -y / k, (w - x) / k, (h - y) / k];
     const visible = (s) => s.box[0] < see[2] && s.box[2] > see[0] && s.box[1] < see[3] && s.box[3] > see[1];
+    if (this.zones) for (const b of this.zones.bands) { g.fillStyle = g.strokeStyle = this.zones.sea(b.h); g.lineWidth = px; g.fill(b.path); g.stroke(b.path); }
     const under = this.layer?.under ? this.layer : null;
     if (under) this.renderLayer(g, under, visible, px, paint);
     this.renderLand(g, this.shapes.filter(visible), px, paint);
+    if (this.zones) this.renderZones(g, visible, px);
     if (this.layer && !under) this.renderLayer(g, this.layer, visible, px, paint);
+  }
+
+  /** The other time zones of large countries, each cut off at the outline of its country, and the outline of what was tapped. */
+  renderZones(g, visible, px) {
+    const { zones: Z, colors: c } = this, outline = (id) => { const all = new Path2D(); for (const s of this.shapes) if (s.id === id) all.addPath(s.path); return all; };
+    for (const id in Z.of) {
+      const parts = Z.of[id].map((i) => [i, Z.shapes[i]]).filter(([, s]) => s.rings.length && visible(s)); if (!parts.length) continue;
+      g.save(); g.clip(outline(id), 'evenodd');
+      for (const [i, s] of parts) { g.strokeStyle = Z.part(i); g.lineWidth = 7 * px; g.stroke(s.path); } // both outlines are simplified differently: this closes the gaps along the coast
+      for (const [i, s] of parts) { g.fillStyle = Z.part(i); g.fill(s.path); }
+      g.strokeStyle = c.border; g.lineWidth = 0.9 * px; g.stroke(Z.lines);
+      g.restore();
+    }
+    g.fillStyle = c.sea; for (const s of this.lakes) g.fill(s.path, 'evenodd');
+    if (!Z.chosen) return;
+    const { id, part } = Z.chosen; g.strokeStyle = c.accent; g.lineWidth = 2.4 * px;
+    if (part == null) { if (Z.land(id)) for (const s of this.shapes) if (s.id === id) g.stroke(s.path); } else { g.save(); g.clip(outline(id), 'evenodd'); g.lineWidth *= 2; g.stroke(Z.shapes[part].path); g.restore(); }
   }
 
   renderTop({ base, canvas, k, x, y }, paint) {
@@ -381,11 +410,12 @@ export class MapView {
     g.lineJoin = 'bevel'; // round corners take longer, and on such thin lines nobody sees them
     for (const s of shapes) {
       const p = paint.get(s.id) ?? paint.get(s.part);
-      g.fillStyle = p?.fill ?? (s.ctx ? c.context : c.land);
+      const own = p?.fill ?? this.zones?.land(s.id);
+      g.fillStyle = own ?? (s.ctx ? c.context : c.land);
       g.fill(s.path, 'evenodd');
       // the two halves of Russia: a line in their own colour closes the seam, the border comes from the neighbours, which are drawn later
-      const half = s.part !== s.id;
-      g.strokeStyle = half ? p?.fill ?? c.land : c.border; g.lineWidth = (half ? 1.8 : s.ctx ? 0.6 : 0.9) * px; g.stroke(s.path);
+      const half = s.part !== s.id && !this.zones; // the time zones cover it anyway
+      g.strokeStyle = half ? own ?? c.land : c.border; g.lineWidth = (half ? 1.8 : s.ctx ? 0.6 : 0.9) * px; g.stroke(s.path);
     }
     g.fillStyle = c.sea;
     for (const s of this.lakes) g.fill(s.path, 'evenodd');
@@ -441,6 +471,7 @@ export class MapView {
     let left = 0;
     this.written = [];
     for (const n of this.names) {
+      if (n.size * k < n.least) continue; // too small on the screen, and not even counted
       const at = n.at.map((p) => this.toScreen(...p)).filter(([x, y, facing = 1]) => facing > 0.25 && x > f.x && y > f.y && x < f.x + f.w && y < f.y + f.h && open([x, y, 0, 0], this.covers));
       if (!at.length) continue;
       const r = n.gap ?? (n.size * k < 26 ? 10 : 0);
@@ -457,7 +488,8 @@ export class MapView {
           second ??= s;
         }
         spot ??= second;
-        if (spot) { taken.push(spot); this.written.push({ id: n.id, spot }); g.drawImage(own, Math.round(spot[0] * dpr) / dpr, Math.round(spot[1] * dpr) / dpr, w, h); break; }
+        if (spot && n.apart && this.written.some((o) => o.text === form.text && Math.hypot(o.spot[0] - spot[0], o.spot[1] - spot[1]) < n.apart)) break; // the same stands right beside it
+        if (spot) { taken.push(spot); this.written.push({ id: n.id, spot, text: form.text }); g.drawImage(own, Math.round(spot[0] * dpr) / dpr, Math.round(spot[1] * dpr) / dpr, w, h); break; }
       }
       if (!spot) left++;
     }
@@ -573,7 +605,7 @@ export function along(map, s) {
 }
 
 /** The borders between parts of the map that belong to different places, one line for each border. */
-const seams = (shapes, split) => {
+export const seams = (shapes, split) => {
   const edges = new Map(), path = new Path2D();
   for (const s of shapes) {
     const mine = split(s.part) ?? '';

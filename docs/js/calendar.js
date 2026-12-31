@@ -7,10 +7,11 @@ const address = () => location.origin + location.pathname;
 const about = () => tr('First comes what you learned last time.', 'Zuerst kommt, was du beim letzten Mal gelernt hast.');
 const escaped = (text) => text.replace(/[\\;,]/g, '\\$&'); // calendar files need a backslash before commas
 
-/** This time tomorrow, to the quarter of an hour, written the way a date field wants it. */
-export function tomorrow(now = Date.now()) {
+/** This time tomorrow, or on the day of `next` if there is nothing to do before, to the quarter of an hour, written the way a date field wants it. */
+export function tomorrow(now = Date.now(), next = 0) {
   const d = new Date(now);
-  d.setDate(d.getDate() + 1); d.setMinutes(Math.round(d.getMinutes() / 15) * 15, 0, 0);
+  do d.setDate(d.getDate() + 1); while (d.getTime() < next && next < Infinity); // the same time of day, on the first day on which something is due
+  d.setMinutes(Math.round(d.getMinutes() / 15) * 15, 0, 0);
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 

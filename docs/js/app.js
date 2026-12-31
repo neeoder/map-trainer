@@ -13,6 +13,7 @@ import { store, save, reset, broken } from './store.js';
 import { movePage, moveAction, importFrom, pairPage, syncState, tellState } from './move.js';
 import { begin, sync, syncing, linked, stuck } from './gist.js';
 import { namesOf } from './names.js';
+import { zonesFor, paintZones, zoneNames, partAt, nearby, spotOf, clockPanel, tellClock, tellPlace, setMoment, stopDay, playDay, keepTime } from './zones.js';
 import { Search, closeUp } from './search.js';
 import { orderPage, orderAction, listen, grip } from './order.js';
 import { speak, hush, canSpeak } from './voice.js';
@@ -43,10 +44,12 @@ const link = (to, text) => `<button data-do="go" data-v="${to}">${text}</button>
 
 function plan() { // what Learn would do now
   const list = topics.filter(isOn), next = list.find((t) => t.items.some((i) => (fact(t, i)?.s ?? 0) < 2));
-  const sum = total(list), { due } = sum, again = waiting(list).next;
+  const sum = total(list), { due, fade } = sum, again = waiting(list).next;
   const item = next && (next.items.find((i) => fact(next, i)?.s === 1) ?? next.items.find((i) => !fact(next, i)?.s));
-  return { list, next, due, sum, again, group: next && next.groups.length > 1 ? next.group.get(item) : null };
+  return { list, next, due, fade, sum, again, group: next && next.groups.length > 1 ? next.group.get(item) : null };
 }
+/** Minutes it takes to ask so many solid places once. */
+const refreshing = (n) => Math.max(1, Math.round(n / 10));
 const minutes = () => `<div class="mins" role="group" aria-label="${tr('Minutes', 'Minuten')}">${MINUTES.map((m) => `<button data-do="minutes" data-v="${m}" aria-pressed="${store.minutes === m}">${m}</button>`).join('')}</div>`;
 
 function home() {
@@ -54,10 +57,12 @@ function home() {
   let head;
   if (!p.list.length) head = `<div><p class="next">${tr('Nothing is switched on', 'Nichts ist eingeschaltet')}</p><p class="dim">${tr('Switch on below what you want to learn.', 'Schalte unten ein, was du lernen willst.')}</p></div>`;
   else if (p.next) {
-    const parts = [c.new && tr(`${c.new} new`, `${c.new} neu`), c.shaky && tr(`${c.shaky} shaky`, `${c.shaky} wackelig`), p.due && tr(`${p.due} to re-check`, `${p.due} zu kontrollieren`)].filter(Boolean);
+    const parts = [c.new && tr(`${c.new} new`, `${c.new} neu`), c.shaky && tr(`${c.shaky} shaky`, `${c.shaky} wackelig`), p.due && tr(`${p.due} to re-check`, `${p.due} zu kontrollieren`), p.fade && tr(`${p.fade} to refresh`, `${p.fade} aufzufrischen`)].filter(Boolean);
     head = `<div><p class="next">${name(p.next)}${p.group ? `: ${name(p.group)}` : ''}</p><p class="dim">${parts.join(', ')}</p></div>${minutes()}<button class="main start" data-do="learn">${tr(`Learn for ${store.minutes} minutes`, `${store.minutes} Minuten lernen`)}</button>`;
   } else if (p.due) head = `<div><p class="next">${tr('Re-checks', 'Kontrolle')}</p><p class="dim">${tr(`${p.due} places are due`, `${p.due} sind fällig`)}</p></div>${minutes()}<button class="main start" data-do="learn">${tr('Start', 'Los')}</button>`;
+  else if (p.fade) head = `<div><p class="next">${tr('Refresh', 'Auffrischen')}</p><p class="dim">${tr(`${p.fade} solid places haven’t been asked for weeks. That takes about ${refreshing(p.fade)} minutes.`, `${p.fade} Orte, die sitzen, waren seit Wochen nicht dran. Das dauert etwa ${refreshing(p.fade)} Minuten.`)}</p></div>${minutes()}<button class="main start" data-do="fade">${tr('Start', 'Los')}</button>`;
   else head = `<div><p class="next">${tr('Everything is learned for now', 'Für jetzt ist alles gelernt')}</p><p class="dim">${p.again < Infinity ? tr(`The next re-check is due ${when(p.again)}.`, `Die nächste Kontrolle ist ${when(p.again)} fällig.`) : tr('More topics are waiting below.', 'Weiter unten warten noch mehr Themen.')}</p></div>${minutes()}`;
+  if (p.fade && (p.next || p.due)) head += `<button data-do="fade">${tr(`Only refresh ${p.fade} solid ones, about ${refreshing(p.fade)} min`, `Nur auffrischen: ${p.fade} Orte, etwa ${refreshing(p.fade)} min`)}</button>`;
   if (p.sum.can || p.sum.shaky) head += `<button data-do="repeat">${tr('Only repeat, nothing new', 'Nur wiederholen, nichts Neues')}</button>`;
   const row = (t) => { const k = count(t), on = isOn(t); return `<div class="row pair ${on ? '' : 'off'}" data-id="${t.id}">${grip(t)}<button class="open" data-do="go" data-v="#topic/${t.id}"><span>${name(t)}</span><span class="num">${k.learned + k.solid} / ${t.items.length}</span>${bar(k)}</button><button class="flip" role="switch" aria-checked="${on}" data-do="toggle" data-v="${t.id}" aria-label="${tr(`Learn: ${name(t)}`, `${name(t)} lernen`)}"></button></div>`; };
   const list = (s) => { const ts = topics.filter((t) => t.section === s.id), any = ts.some(isOn); return !ts.length ? '' : `<div class="head" data-section="${s.id}"><h2>${name(s)}</h2><button class="link" data-do="all" data-v="${s.id}">${any ? tr('All off', 'Alle aus') : tr('All on', 'Alle an')}</button></div>${ts.map(row).join('')}`; };
@@ -92,6 +97,7 @@ function topicPage(id) {
     <section>${minutes()}<button class="main start" data-do="learn" data-v="${t.id}">${tr('Learn only this topic', 'Nur dieses Thema lernen')}</button>
       ${c.new < t.items.length ? `<button data-do="repeat" data-v="${t.id}">${tr('Only repeat, nothing new', 'Nur wiederholen, nichts Neues')}</button>` : ''}
       <button class="switch" role="switch" aria-checked="${isOn(t)}" data-do="toggle" data-v="${t.id}">${tr('Part of Learn on the first page', 'Beim Lernen auf der Startseite dabei')}</button></section>
+    ${t.id === 'zone' ? `<section><button data-do="go" data-v="#map/zone">${tr('See the day move around the world', 'Den Tag um die Welt wandern sehen')}</button></section>` : ''}
     <section><h2>${tr('Free practice, does not change your progress', 'Freies Üben, ändert deinen Fortschritt nicht')}</h2><div class="pick">${regionSelect(t, 'p-region')}${forms.length ? `<select id="p-form" aria-label="${tr('Kind of question', 'Art der Frage')}">${forms.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select>` : ''}<button data-do="practice" data-v="${t.id}">${tr('Practise', 'Üben')}</button></div></section>
     ${t.only || t.flag ? '' : `<section><h2>${tr('Fill the map: type every name you can think of', 'Karte füllen: alle Namen eintippen, die dir einfallen')}</h2><div class="pick">${regionSelect(t, 'f-region', (r) => sectionOf(t, r))}<button data-do="fill" data-v="${t.id}">${tr('Fill the map', 'Karte füllen')}</button></div></section>`}
     <section><h2>${tr('Final test: every place once, without help', 'Abschlusstest: alles einmal, ohne Hilfe')}</h2><div class="pick">${regionSelect(t, 't-region')}<button data-do="test" data-v="${t.id}">${tr('Start the test', 'Test starten')}</button></div></section>
@@ -126,8 +132,8 @@ function donePage() {
       <section><div class="tiles"><div><b>${s.learned.length}</b><span class="dim">${tr('newly learned', 'neu gelernt')}</span></div><div><b>${s.known.length}</b><span class="dim">${tr('already known', 'schon gewusst')}</span></div><div><b>${s.checked ? `${s.checkedRight} / ${s.checked}` : '–'}</b><span class="dim">${tr('re-checks right', 'Kontrollen richtig')}</span></div><div><b>${spent}</b><span class="dim">${tr('minutes', 'Minuten')}</span></div></div><button class="total" data-do="go" data-v="#stats"><span>${engine.topics.length > 1 ? tr('In total', 'Insgesamt') : name(engine.topics[0])}: ${tr(`<b>${num(sum.can)}</b> of ${num(sum.all)} known`, `<b>${num(sum.can)}</b> von ${num(sum.all)} gekonnt`)}</span><span>${percent(sum.can, sum.all)}${tr('%', ' %')}</span>${bar(sum)}</button></section>
       ${s.parked.length ? `<section><h2>${tr('Resting until next time', 'Ruht bis zum nächsten Mal')}</h2><div class="list">${s.parked.map(what).join('')}</div></section>` : ''}
       ${engine.s.open.size ? `<section><h2>${tr('Not finished, first in line next time', 'Nicht fertig, kommt nächstes Mal zuerst')}</h2><div class="list">${[...engine.s.open.keys()].map(what).join('')}</div></section>` : ''}
-      <section><p>${tr('What you learned comes back three times, with a break each time: the difficult places after an hour, the others after four, the last time on another day.', 'Was du gelernt hast, kommt noch dreimal wieder, jedes Mal nach einer Pause: Schwieriges nach einer Stunde, der Rest nach vier, zuletzt an einem anderen Tag.')}${p.due ? ` ${tr(`${p.due} places are due right now.`, `${p.due} Orte sind jetzt schon fällig.`)}` : p.again < Infinity ? ` ${tr(`The next ones are due ${when(p.again)}.`, `Die nächsten sind ${when(p.again)} fällig.`)}` : ''}</p>${p.next || p.due ? `<button data-do="learn">${tr(`Another ${store.minutes} minutes`, `Noch ${store.minutes} Minuten`)}</button>` : `<button data-do="repeat">${tr('Repeat until it sticks', 'Weiter wiederholen')}</button>`}<button class="main" data-do="go" data-v="#">${tr('To the first page', 'Zur Startseite')}</button></section>
-      <section><h2>${tr('Put the next sitting into your calendar', 'Die nächste Sitzung in den Kalender eintragen')}</h2><input class="field" id="sitting" type="datetime-local" value="${tomorrow()}" aria-label="${tr('Day and time', 'Tag und Uhrzeit')}"><div class="two"><button data-do="calendar" data-v="google">Google ${tr('Calendar', 'Kalender')}</button><button data-do="calendar" data-v="file">${tr('Calendar file', 'Kalenderdatei')}</button></div></section>`);
+      <section><p>${tr('What you learned comes back three times, with a break each time: the difficult places after an hour, the others after four, the last time on another day. After that it is only refreshed after weeks and months.', 'Was du gelernt hast, kommt noch dreimal wieder, jedes Mal nach einer Pause: Schwieriges nach einer Stunde, der Rest nach vier, zuletzt an einem anderen Tag. Danach wird es nur noch nach Wochen und Monaten aufgefrischt.')}${p.due + p.fade ? ` ${tr(`${p.due + p.fade} places are due right now.`, `${p.due + p.fade} Orte sind jetzt schon fällig.`)}` : p.again < Infinity ? ` ${tr(`The next ones are due ${when(p.again)}.`, `Die nächsten sind ${when(p.again)} fällig.`)}` : ''}</p>${p.next || p.due || p.fade ? `<button data-do="learn">${tr(`Another ${store.minutes} minutes`, `Noch ${store.minutes} Minuten`)}</button>` : `<button data-do="repeat">${tr('Repeat until it sticks', 'Weiter wiederholen')}</button>`}<button class="main" data-do="go" data-v="#">${tr('To the first page', 'Zur Startseite')}</button></section>
+      <section><h2>${tr('Put the next sitting into your calendar', 'Die nächste Sitzung in den Kalender eintragen')}</h2><input class="field" id="sitting" type="datetime-local" value="${tomorrow(Date.now(), p.next || p.due || p.fade ? 0 : p.again)}" aria-label="${tr('Day and time', 'Tag und Uhrzeit')}"><div class="two"><button data-do="calendar" data-v="google">Google ${tr('Calendar', 'Kalender')}</button><button data-do="calendar" data-v="file">${tr('Calendar file', 'Kalenderdatei')}</button></div></section>`);
     background(p.next ?? topic('place'));
   } else if (mode === 'test') {
     const miss = engine.results.filter((r) => !r.right), all = engine.results.length;
@@ -173,27 +179,37 @@ function paintAll(t) {
 async function mapPage(id, viewId) {
   const t = topic(id ?? '') ?? topic(colourBy);
   colourBy = t.id;
-  const flat = t.kind === 'state' ? [t.groups[0].view] : t.kind === 'country' ? VIEWS.filter((v) => !v.state || places.states[v.id]).map((v) => v.id) : [...new Set(t.groups.map((g) => g.view))];
+  const time = t.id === 'zone'; // the times of day instead of what is known, see zones.js
+  const flat = t.kind === 'state' ? [t.groups[0].view] : t.kind === 'country' ? VIEWS.filter((v) => !v.state || (places.states[v.id] && !time)).map((v) => v.id) : [...new Set(t.groups.map((g) => g.view))];
   const vs = onGlobe(t) ? [...new Set(['world', ...flat])] : flat, v = vs.includes(viewId) ? viewId : vs[0]; // the whole globe can always be shown
   const shown = VIEWS.find((x) => x.id === v), st = shown.state && t.kind === 'country' ? topic(`st-${v}`) : t, round = onGlobe(st), here = [st.id, v, round].join();
   await Promise.all([loadFlags(), st.kind === 'state' && topic(`fl-${st.groups[0].view}`) && loadFlags(`flags-${st.groups[0].view}`)]);
   const before = map.view;
+  const Z = time && await zonesFor(round ? 'globe' : v);
   await showMap(map, st, { view: round ? 'globe' : v });
   if (!location.hash.startsWith('#map')) return;
-  map.dots = null; map.quiet = st.kind === 'cont' || (v === 'world' && !round);
+  map.dots = null; map.quiet = time || st.kind === 'cont' || (v === 'world' && !round);
   const held = document.activeElement?.closest?.('[data-do]')?.dataset.do; // this button is drawn anew and keeps the focus
   root.innerHTML = `<div class="tabs"><button class="round" data-do="go" data-v="#" aria-label="${tr('Back', 'Zurück')}">${icon('back')}</button>
       ${vs.length > 1 ? `<select data-change="view" aria-label="${tr('Section', 'Ausschnitt')}">${vs.map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${name(VIEWS.find((y) => y.id === x))}</option>`).join('')}</select>` : ''}
       <select data-change="colour" aria-label="${tr('Colours show', 'Farben zeigen')}">${topics.map((x) => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${name(x)}</option>`).join('')}</select>
-      <div class="tools"><button data-do="lit" aria-pressed="${!!store.lit}">${tr('Highlight all', 'Alle hervorheben')}</button><button data-do="names" aria-pressed="${!!store.names}" ${store.lit ? '' : 'hidden'}>${tr('Names', 'Namen')}</button><button class="round" data-do="search" aria-label="${tr('Find a place', 'Ort suchen')}" title="${tr('Find a place', 'Ort suchen')}">${icon('find')}</button>${viewButton(st)}</div><span class="space"></span>${langSwitch()}</div>
-    ${zoomButtons()}<div class="under foot"><div class="panel" id="card"></div></div>`;
+      <div class="tools">${time ? '' : `<button data-do="lit" aria-pressed="${!!store.lit}">${tr('Highlight all', 'Alle hervorheben')}</button>`}<button data-do="names" aria-pressed="${!!store.names}" ${store.lit || time ? '' : 'hidden'}>${tr('Names', 'Namen')}</button><button class="round" data-do="search" aria-label="${tr('Find a place', 'Ort suchen')}" title="${tr('Find a place', 'Ort suchen')}">${icon('find')}</button>${viewButton(st)}</div><span class="space"></span>${langSwitch()}</div>
+    ${zoomButtons()}<div class="under foot"><div class="panel" id="card">${time ? `<div id="place"></div>${clockPanel()}` : ''}</div></div>`;
   if (held) root.querySelector(`[data-do=${held}]`)?.focus({ preventScroll: true });
   const room = () => { const p = root.querySelector('.under').getBoundingClientRect(), top = Math.max(...['.tabs', '.tools'].map((s) => root.querySelector(s).getBoundingClientRect().bottom)) + 4; map.setInset(beside() ? { top, left: p.right, right: 0, bottom: 0 } : { top, bottom: p.height + 8, left: 0, right: 0 }); const zoom = root.querySelector('.zoom'), f = map.free(); zoom.style.top = `${f.y + f.h / 2}px`; map.covers = [zoom, document.getElementById('card')].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.x - 4, r.y - 4, r.width + 8, r.height + 8]); };
-  const spot = (c) => c.at ?? (c.capital ? map.view.dots?.[c.item] : null) ?? (c.item ? anchorOf(map, st, c.item) : map.anchor(c.id)); // `capital`: that is what was searched for
+  const spot = (c) => c.at ?? (c.part != null ? spotOf(map, Z, c.part) : null) ?? (c.capital ? map.view.dots?.[c.item] : null) ?? (c.item ? anchorOf(map, st, c.item) : map.anchor(c.id)); // `capital`: that is what was searched for
   if (found) chosen = { ...found, id: found.item, on: st.id + v };
   if (chosen && looking?.here !== here) chosen.at = null;
   if (chosen && (chosen.on !== st.id + v || !spot(chosen))) chosen = null; // the card stays open if its place is on this map as well
+  const times = () => { // the colours and texts for the moment that is shown; the slider itself stays
+    paintZones(map, Z, chosen); map.names = zoneNames(map, Z, chosen); tellClock();
+    const e = document.getElementById('place'), open = e.querySelector('details')?.open;
+    e.innerHTML = chosen ? `${tellPlace(Z, chosen)}${chosen.item ? `<p class="small dim">${tr('Learning', 'Lernstand')}: ${placeLine(fact(st, chosen.item))}</p>` : ''}` : `<p class="dim">${tr('Move the slider to let the day pass. Tap a country to see everything with the same time.', 'Verschieb den Regler, um den Tag wandern zu lassen. Tippe auf ein Land, um alles mit derselben Uhrzeit zu sehen.')}</p>`;
+    if (open && e.querySelector('details')) e.querySelector('details').open = true;
+    map.draw();
+  };
   const draw = () => {
+    if (time) { map.clearMarks(); map.pulse = null; if (chosen?.id && Z.of[chosen.id] && chosen.part == null) chosen.part = Z.of[chosen.id].find((i) => Z.parts[i].z === Z.home[chosen.id]) ?? null; const a = chosen && spot(chosen); if (a) map.labels.push({ x: a[0], y: a[1], text: tappedName(chosen.id), color: COLORS.accent, big: true }); times(); room(); return a; }
     const { item, id: raw } = chosen ?? {}, o = item && st.things[item], a = chosen && spot(chosen), dot = map.view.dots?.[raw];
     (store.lit ? paintAll : paintKnown)(st);
     if (item) for (const p of partsOf(map, st, item)) map.paint.set(p, { ...map.paint.get(p), ...((store.lit || st.under) && { fill: COLORS.accent }), line: COLORS.accent });
@@ -217,9 +233,15 @@ async function mapPage(id, viewId) {
     if (looking?.here !== here) map.fit(section, round && before === map.view ? 380 : 0);
     if (open) map.bring(open);
   }
-  found = null; looking = { here, draw, topic: st };
+  found = null; looking = { here, draw, topic: st, times: time ? () => { times(); room(); } : null };
+  if (time) keepTime(times);
+  map.measure = () => { room(); return chosen && spot(chosen); };
   map.onTap = (x, y) => {
     if (finder.open) return finder.close(false);
+    if (time) {
+      const [id, part] = (map.nameAt(x, y) ?? map.hit(x, y) ?? nearby(map, x, y) ?? '').split('~');
+      return show(id ? { item: st.things[id] ? id : null, id, part: part !== undefined ? +part : partAt(map, Z, id, x, y), on: st.id + v } : null);
+    }
     const named = map.nameAt(x, y), raw = named ?? map.hit(x, y);
     if (named) return show({ item: named, id: named, on: st.id + v });
     if (!raw) return show(null);
@@ -256,7 +278,7 @@ function start(mode, t, repeat = false, waited = false) {
   let engine, section;
   if (mode === 'learn' && syncing() && !waited) { // so that nothing is asked that was just learned on another device
     const here = location.hash;
-    for (const b of root.querySelectorAll('[data-do=learn], [data-do=repeat]')) b.disabled = true;
+    for (const b of root.querySelectorAll('[data-do=learn], [data-do=repeat], [data-do=fade]')) b.disabled = true;
     return Promise.race([syncing(), new Promise((r) => setTimeout(r, 2000))]).then(() => { if (location.hash === here && !quiz) start(mode, t, repeat, true); });
   }
   if (mode === 'learn') {
@@ -293,7 +315,8 @@ function route() {
   tops = { '': tops[''], ...(old && { [old.dataset.at]: old.scrollTop }) };
   if (where !== 'go') { pending = null; if (quiz) quiz.finish(true); }
   hush();
-  if (where !== 'map') { map.onTap = () => {}; chosen = looking = null; }
+  stopDay(); if (!quiz) map.measure = null;
+  if (where !== 'map') { map.onTap = () => {}; chosen = looking = null; map.zones = null; }
   if (where.startsWith('pair=')) { page(pairPage(header, where.slice(5))); return background(topic('place')); }
   if (where.startsWith('t=')) return importFrom(where.slice(2), () => go('#move'));
   ({ '': home, topic: () => topicPage(a), settings, stats: () => { page(statsPage(header, isOn)); background(plan().next ?? topic('place')); }, map: () => mapPage(a, b).catch(fail), go: play, done: donePage, move: () => { page(movePage(header)); background(topic('place')); }, order: () => { page(orderPage(header, isOn)); background(plan().next ?? topic('place')); } }[where] ?? home)();
@@ -308,13 +331,12 @@ root.addEventListener('click', (e) => {
   if (quiz) return quiz.act(what, v);
   if (what === 'go') return go(v);
   if (what === 'minutes') { store.minutes = +v; save(); return route(); }
-  if (what === 'learn' || what === 'repeat') return start('learn', v && topic(v), what === 'repeat');
+  if (what === 'learn' || what === 'repeat' || what === 'fade') return start('learn', v && topic(v), what === 'fade' ? 'fade' : what === 'repeat');
   if (what === 'practice' || what === 'test' || what === 'fill') return start(what, topic(v));
   if (what === 'hard' || what === 'pairs') return start(what);
   if (what === 'toggle') { store.on[v] = !isOn(topic(v)); save(); route(); return root.querySelector(`[data-do=toggle][data-v="${v}"]`)?.focus({ preventScroll: true }); }
   if (what === 'all') { const ts = topics.filter((t) => t.section === v), any = ts.some(isOn); for (const t of ts) store.on[t.id] = !any; save(); return route(); }
   if (['up', 'down', 'unsort'].includes(what)) return orderAction(what, b, route);
-  if (what === 'day') return showDay(b);
   if (what === 'say') return speak(v);
   if (what === 'zoom') return map.step(v);
   if (what === 'search') return finder.open ? finder.close() : finder.show();
@@ -325,7 +347,9 @@ root.addEventListener('click', (e) => {
     if (home) { chosen.on = colourBy + home; history.replaceState(null, '', `#map/${colourBy}/${home}`); }
     route(); return root.querySelector(`[data-do=globe][data-v="${v}"]${b.matches('.view') ? '.view' : ':not(.view)'}`)?.focus({ preventScroll: true });
   }
-  if (what === 'lit' || what === 'names') { store[what] = !store[what]; save(); b.setAttribute('aria-pressed', store[what]); root.querySelector('[data-do=names]').hidden = !store.lit; return looking?.draw(); }
+  if (what === 'lit' || what === 'names') { store[what] = !store[what]; save(); b.setAttribute('aria-pressed', store[what]); if (!looking?.times) root.querySelector('[data-do=names]').hidden = !store.lit; return looking?.draw(); }
+  if (what === 'day') { if (!looking?.times) return showDay(b); return playDay(looking.times); }
+  if (what === 'now') { stopDay(); setMoment(null); return looking.times(); }
   if (what === 'smooth') { store.smooth = !store.smooth; save(); useColours(); route(); return root.querySelector('[data-do=smooth]').focus({ preventScroll: true }); }
   if (what === 'voice') { store.voice = !store.voice; save(); route(); return store.voice && speak(tr('Read every answer aloud', 'Jede Antwort vorlesen')); }
   if (what === 'calendar') return addToCalendar(v, document.getElementById('sitting').value, store.minutes);
@@ -345,7 +369,7 @@ root.addEventListener('change', (e) => {
   if (what === 'colour') { const cur = location.hash.split('/')[2]; location.replace(`#map/${v}${cur ? `/${cur}` : ''}`); }
   if (e.target.classList.contains('hook')) { const n = e.target.value.trim(); if (n) store.notes[e.target.dataset.key] = n; else delete store.notes[e.target.dataset.key]; save(); }
 });
-root.addEventListener('input', (e) => { if (e.target.classList.contains('hook')) store.notes[e.target.dataset.key] = e.target.value; });
+root.addEventListener('input', (e) => { if (e.target.id === 'hour') { stopDay(); setMoment(+e.target.value); return looking?.times?.(); } if (e.target.classList.contains('hook')) store.notes[e.target.dataset.key] = e.target.value; });
 addEventListener('hashchange', route);
 addEventListener('resize', () => { if (!quiz && !location.hash.startsWith('#map')) route(); });
 addEventListener('pagehide', save);

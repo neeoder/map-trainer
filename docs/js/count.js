@@ -1,6 +1,6 @@
 // What the progress bars and the statistics are made of: how much is known, and answers and time per day and per topic.
 import { store } from './store.js';
-import { level, mastery, isDue, dueAt, asked } from './learn.js';
+import { level, mastery, isDue, dueAt, asked, fades } from './learn.js';
 
 const two = (n) => String(n).padStart(2, '0');
 /** The day a moment belongs to, as 2026-12-25. A day ends at four in the morning. */
@@ -32,15 +32,15 @@ export function useColours() { for (const [k, x] of [['--shaky-now', 0.2], ['--l
 // ---- how much is known
 
 const fact = (t, i) => store.facts[`${t.id}:${i}`];
-/** How many places of a topic are new, shaky, learned or solid, and how many are due for a re-check. */
+/** How many places of a topic are new, shaky, learned or solid, how many are due for a re-check, and how many solid ones should be refreshed (`fade`). */
 export function count(t, items = t.items) {
-  const c = { new: 0, shaky: 0, learned: 0, solid: 0, due: 0, steps: Array(STEPS).fill(0) }, now = Date.now();
-  for (const i of items) { const f = fact(t, i), x = mastery(f); c[level(f)]++; if (isDue(f, now)) c.due++; if (x !== null) c.steps[Math.min(STEPS - 1, Math.floor(x * STEPS))]++; }
+  const c = { new: 0, shaky: 0, learned: 0, solid: 0, due: 0, fade: 0, steps: Array(STEPS).fill(0) }, now = Date.now();
+  for (const i of items) { const f = fact(t, i), x = mastery(f); c[level(f)]++; if (fades(f, now)) c.fade++; else if (isDue(f, now)) c.due++; if (x !== null) c.steps[Math.min(STEPS - 1, Math.floor(x * STEPS))]++; }
   return c;
 }
 /** The same for several topics together, with `all` and `can` (learned or solid). */
 export function total(topics) {
-  const sum = { new: 0, shaky: 0, learned: 0, solid: 0, due: 0 }, steps = Array(STEPS).fill(0);
+  const sum = { new: 0, shaky: 0, learned: 0, solid: 0, due: 0, fade: 0 }, steps = Array(STEPS).fill(0);
   for (const t of topics) { const c = count(t); for (const k in sum) sum[k] += c[k]; c.steps.forEach((n, i) => { steps[i] += n; }); }
   return { ...sum, steps, all: sum.new + sum.shaky + sum.learned + sum.solid, can: sum.learned + sum.solid };
 }
@@ -68,13 +68,14 @@ export function timeToGo(topics) {
   return sum;
 }
 
-/** When learned places come back: now, later today, tomorrow, and the time of the next one. */
+/** When learned places come back: now, solid ones to refresh now, later today, tomorrow, within a week, within a month, later, and the time of the next one. */
 export function waiting(topics) {
-  const now = Date.now(), day = dayKey(now), out = { now: 0, today: 0, later: 0, next: Infinity };
+  const now = Date.now(), day = dayKey(now), next = dayKey(now + 864e5), out = { now: 0, fade: 0, today: 0, tomorrow: 0, week: 0, month: 0, later: 0, next: Infinity };
   for (const t of topics) for (const i of t.items) {
-    const at = dueAt(fact(t, i));
+    const f = fact(t, i), at = dueAt(f);
     if (at === Infinity) continue;
-    if (at <= now) out.now++; else { out[dayKey(at) === day ? 'today' : 'later']++; out.next = Math.min(out.next, at); }
+    if (at <= now) out[fades(f, now) ? 'fade' : 'now']++;
+    else { out[dayKey(at) === day ? 'today' : dayKey(at) === next ? 'tomorrow' : at < now + 7 * 864e5 ? 'week' : at < now + 30 * 864e5 ? 'month' : 'later']++; out.next = Math.min(out.next, at); }
   }
   return out;
 }

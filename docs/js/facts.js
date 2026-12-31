@@ -1,7 +1,8 @@
 // Facts about the countries that can't be seen on the map: neighbours, EU/NATO/euro, languages, currencies,
-// population. Each of these topics has one kind of question (`only`) and says itself what is shown (`answer`),
+// population, area, time zones. Each of these topics has one kind of question (`only`) and says itself what is shown (`answer`),
 // what can be chosen (`choices`, `set`) and what counts as right when it is typed (`match`).
 import { forms, far, allowed } from './typed.js';
+import { here, normal, clock, ahead, sky, light } from './clock.js';
 
 /** A number of people, rounded the way one would say it. */
 export function people(n) {
@@ -9,6 +10,20 @@ export function people(n) {
   const [size, en, de] = n >= 1e9 ? [1e9, ' billion', ' Milliarden'] : n >= 1e6 ? [1e6, ' million', ' Millionen'] : [1, '', ''];
   const v = n / size, x = size === 1 ? Number(v.toPrecision(2)) : v >= 10 ? Math.round(v) : Math.round(v * 10) / 10;
   return { en: `about ${x.toLocaleString('en')}${en}`, de: `etwa ${x.toLocaleString('de')}${de}` };
+}
+
+/** An area, rounded the same way, for example "358.000 km²". */
+export function size(km2) {
+  const v = km2 < 1000 ? km2 : Number(km2.toPrecision(3)), big = v >= 1e6;
+  const say = (l, word) => `${(big ? v / 1e6 : v).toLocaleString(l, { maximumFractionDigits: 2 })}${big ? word : ''} km²`;
+  return { en: say('en', ' million'), de: say('de', v < 2e6 && v >= 1e6 && v === 1e6 ? ' Million' : ' Millionen') };
+}
+/** The same compared with Germany, because a number alone says little. */
+function compared(km2, germany) {
+  const r = km2 / germany, x = (v, l) => (v < 10 ? Number(v.toFixed(1)) : v < 1000 ? Math.round(v) : Number(v.toPrecision(2))).toLocaleString(l);
+  if (r > 0.93 && r < 1.08) return { en: 'about as big as Germany', de: 'etwa so groß wie Deutschland' };
+  if (r > 0.45 && r < 1) return { en: `${Math.round(r * 20) * 5}% of the size of Germany`, de: `${Math.round(r * 20) * 5} % der Fläche von Deutschland` };
+  return r > 1 ? { en: `${x(r, 'en')} times as big as Germany`, de: `${x(r, 'de')}-mal so groß wie Deutschland` } : { en: `fits into Germany ${x(1 / r, 'en')} times`, de: `passt ${x(1 / r, 'de')}-mal in Deutschland hinein` };
 }
 
 /** What a typed number can mean: "84", "84 Mio", "83,5 million", "1.4 bn", "620.000". A bare number may be millions. */
@@ -50,6 +65,25 @@ export function factTopics({ c, langs, curs }, places) {
   ].map(([en, de, has]) => { const l = members.filter(has), n = list(l.map((i) => things[i])); return { items: l, en: `${en}: ${n.en}.`, de: `${de}: ${n.de}.` }; });
   const all = members.filter((i) => eu(i) && nato(i) && euro(i)).length;
 
+  // what time it is there when it is noon here; without summer time, so that the answer stays the same all year
+  function zone() {
+    const mine = normal(here()), diff = (i) => c[i].z - mine, noon = 720, cells = [...new Set(Object.values(c).map((o) => o.z - mine))].sort((a, b) => a - b);
+    const same = (i) => Object.keys(c).filter((k) => c[k].z === c[i].z && k !== i);
+    return {
+      ...base, id: 'zone', en: 'Time zones', de: 'Zeitzonen', one: ['Time zone', 'Zeitzone'], only: 'strip', groups: groups(() => true),
+      ask: ['Here it is 12:00 (without summer time). What time is it there?', 'Hier ist es 12:00 Uhr (ohne Sommerzeit). Wie spät ist es dort?'],
+      asks: (i) => (c[i].zs ? ['Here it is 12:00 (without summer time). What time is it in the capital?', 'Hier ist es 12:00 Uhr (ohne Sommerzeit). Wie spät ist es in der Hauptstadt?'] : null),
+      answer(i) { const d = diff(i), a = ahead(d), t = clock(noon + d); return d ? { en: `${t} when it is 12:00 here, ${a.en}`, de: `${t}, wenn es hier 12:00 ist, ${a.de}` } : a; },
+      short: (i) => { const t = clock(noon + diff(i)); return { en: t, de: t }; },
+      diff, same, cells: () => cells.map((d) => ({ d, text: clock(noon + d), color: sky(noon + d), light: light(noon + d) })), tint: (i) => sky(noon + diff(i)),
+      hint(i) {
+        const n = c[i].zs, l = same(i), big = l.sort((a, b) => c[b].p - c[a].p).slice(0, l.length === 5 ? 5 : 4), names = list(big.map((k) => things[k])), more = l.length - big.length;
+        const zones = n && { en: `The country has ${n.length} different times.`, de: `Das Land hat ${n.length} verschiedene Uhrzeiten.` }, with_ = l.length && { en: `The same time: ${names.en}${more ? ` and ${more} more` : ''}.`, de: `Genauso spät: ${names.de}${more ? ` und ${more} weitere` : ''}.` };
+        return zones || with_ ? list([zones, with_].filter(Boolean), ' ') : null;
+      },
+    };
+  }
+
   return [
     {
       ...base, id: 'nb', en: 'Neighbouring countries', de: 'Nachbarländer', one: ['Neighbours', 'Nachbarländer'], only: 'multi', sorted: true, groups: groups((i) => c[i].n),
@@ -89,5 +123,16 @@ export function factTopics({ c, langs, curs }, places) {
       answer: (i) => people(c[i].p),
       match: (typed, i) => { const p = c[i].p, [lo, hi] = p < 1000 ? [400, 1100] : [p * 0.75, p * 1.25]; return { right: numbers(typed).some((v) => v >= lo && v <= hi) }; },
     },
+    {
+      ...base, id: 'area', en: 'Areas', de: 'Flächen', one: ['Area', 'Fläche'], only: 'name', groups: groups(() => true),
+      ask: ['How big is the country? Up to a quarter off is right.', 'Wie groß ist das Land? Bis zu einem Viertel daneben zählt.'], field: ['For example 360,000 km²', 'Zum Beispiel 360.000 km²'],
+      answer(i) { const s = size(c[i].a), like = i === 'DE' || c[i].a < 1000 ? null : compared(c[i].a, c.DE.a); return like ? { en: `${s.en}, ${like.en}`, de: `${s.de}, ${like.de}` } : s; },
+      short: (i) => size(c[i].a),
+      match(typed, i) { // a bare number may also be thousands
+        const a = c[i].a, [lo, hi] = a < 1 ? [0.3, 1] : [a * 0.75, a * 1.25], text = typed.replace(/(q\s*)?km.*|quadrat.*|square.*|sq.*/i, ''), bare = !/[a-z]/i.test(text);
+        return { right: numbers(text).some((v) => [v, ...(bare && v < 1000 ? [v * 1e3] : [])].some((x) => x >= lo && x <= hi)) };
+      },
+    },
+    zone(),
   ];
 }

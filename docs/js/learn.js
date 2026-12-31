@@ -3,13 +3,14 @@
 // A fact is "topic:item", for example "place:FR", "cap:FR" or "st-DE:DE-BY". What is remembered about it:
 //   s   0 new, 1 being learned, 2 learned
 //   ok  right answers so far while it is being learned (three are needed)
-//   r   passed re-checks in later sittings
+//   r   passed re-checks in later sittings; once there are enough of them the fact is solid and is only refreshed now and then
 //   k   1 if it was known at first contact (then a single re-check is enough)
 //   t   time of the last answer that counted
 //   n   how often it was asked, m how often it was missed, w the usual thinking time in ms (only for the statistics)
 //   u   time of the last change, for the other devices
 export const NEED = 3;
-const HOUR = 3600e3;
+const HOUR = 3600e3, DAY = 24 * HOUR;
+const REFRESH = [14, 42, 120, 300]; // days until a solid fact comes back: the first time, the second time, ...
 const GAPS = [3, 6, 15]; // other questions in between: after a miss, after the first, after the second right answer
 const EARLY = [1, 2, 4]; // the least that is acceptable when a sitting runs out of other questions
 const MAX_UNSTABLE = 5;
@@ -22,10 +23,15 @@ export const level = (f) => (!f?.s ? 'new' : f.s === 1 ? 'shaky' : f.r >= passes
 export const mastery = (f) => (!f?.s ? null : ((f.s === 1 ? Math.min(f.ok, NEED - 1) : NEED + 3 * Math.min(1, f.r / passes(f))) + 1 - f.m / Math.max(1, f.m, asked(f))) / (NEED + 4));
 /** The next morning at four, so that a late evening still belongs to its day, but at least eight hours later. */
 const anotherDay = (t) => { const d = new Date(t - 4 * HOUR); d.setHours(28, 0, 0, 0); return Math.max(d.getTime(), t + 8 * HOUR); };
+/** Up to 15 % earlier or later, always the same for the same moment: what was learned on one day doesn't all come back on one day. */
+const spread = (t) => 0.85 + 0.3 * (((Math.floor(t) * 7919) % 1009) / 1009);
 /** When a learned fact comes back: what was missed again after the answer had been shown after an hour, everything else after
-    four, then after four more, and the last time on another day. What was known at first contact is checked only once. */
-export const dueAt = (f) => (f?.s !== 2 || f.r >= passes(f) ? Infinity : f.k || f.r === 1 ? f.t + 4 * HOUR : f.r === 0 ? f.t + (f.m > 1 ? 1 : 4) * HOUR : anotherDay(f.t));
+    four, then after four more, and the last time on another day. What was known at first contact is checked only once.
+    After that it is solid and comes back after weeks and months, so that it isn't forgotten. */
+export const dueAt = (f) => (f?.s !== 2 ? Infinity : f.r >= passes(f) ? f.t + REFRESH[Math.min(REFRESH.length - 1, f.r - passes(f))] * DAY * spread(f.t) : f.k || f.r === 1 ? f.t + 4 * HOUR : f.r === 0 ? f.t + (f.m > 1 ? 1 : 4) * HOUR : anotherDay(f.t));
 export const isDue = (f, now) => now >= dueAt(f);
+/** Solid, but not asked for weeks. */
+export const fades = (f, now) => level(f) === 'solid' && isDue(f, now);
 /** How often it was asked. Progress from before this was counted: at least the right answers and the misses. */
 export const asked = (f) => f?.n ?? (f ? (f.k ? 1 : f.ok) + f.r + f.m : 0);
 const note = (f, right, ms, now) => { f.u = now; f.n = asked(f) + 1; if (!right) f.m++; else if (ms) f.w = Math.round(f.w ? f.w * 0.6 + ms * 0.4 : ms); };
@@ -34,17 +40,17 @@ const split = (key) => { const i = key.indexOf(':'); return [key.slice(0, i), ke
 
 const median = (l) => { const s = [...l].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
 /** Longer than this is "slow". Choosing several names takes its time, so that never counts as slow. */
-export const slowLimit = (times, form) => (form === 'multi' ? Infinity : Math.max(7000, 2.5 * median(times[form] ?? [])));
+export const slowLimit = (times, form) => (form === 'multi' ? Infinity : Math.max(form === 'strip' ? 12000 : 7000, 2.5 * median(times[form] ?? [])));
 
 /** One sitting of Learn. `topics`: where new facts come from, in this order. `all`: topics that may be re-checked.
-    `repeat`: nothing new, only what has been started or learned before, whether it is due or not. */
+    `repeat`: nothing new, only what has been started or learned before, whether it is due or not; "fade": only solid facts that have to be refreshed. */
 export class Sitting {
   constructor({ topics, all = topics, facts, pairs = {}, mixed = {}, times = {}, minutes = 30, repeat = false, now = Date.now, random = Math.random, twins = () => false }) {
     Object.assign(this, { topics, all, facts, pairs, mixed, times, now, random, twins, budget: minutes * 60e3 });
     this.byId = new Map([...topics, ...all].map((t) => [t.id, t]));
     const keys = (list) => list.flatMap((t) => t.items.map((i) => `${t.id}:${i}`));
     const mine = keys(topics);
-    const fresh = [...mine.filter((k) => facts[k]?.s === 1), ...(repeat ? [] : mine.filter((k) => !facts[k]?.s))];
+    const fresh = repeat === 'fade' ? [] : [...mine.filter((k) => facts[k]?.s === 1), ...(repeat ? [] : mine.filter((k) => !facts[k]?.s))];
     // the topic this sitting is mostly about; a few leftovers of an earlier topic don't count
     const share = {};
     for (const k of fresh.slice(0, 40)) share[split(k)[0]] = (share[split(k)[0]] ?? 0) + 1;
@@ -54,12 +60,15 @@ export class Sitting {
       return this.byId.get(main)?.location === t && facts[`${main}:${i}`]?.s !== 2;
     };
     const oldest = (a, b) => facts[a].t - facts[b].t || facts[a].r - facts[b].r, known = keys(all).filter((k) => facts[k]?.s === 2 && !covered(k));
-    const due = known.filter((k) => isDue(facts[k], now())).sort(oldest);
+    const due = known.filter((k) => isDue(facts[k], now()) && !fades(facts[k], now())).sort(oldest);
+    // solid facts that are refreshed: the ones that were missed most often first. They come after the other re-checks and never push aside what is learned
+    const faded = known.filter((k) => fades(facts[k], now())).sort((a, b) => facts[b].m / asked(facts[b]) - facts[a].m / asked(facts[a]) || oldest(a, b));
+    if (repeat === 'fade') due.length = 0;
     // repeating: after what is due come the places with the fewest passed checks and the most misses
-    if (repeat) due.push(...known.filter((k) => !isDue(facts[k], now())).sort((a, b) => (level(facts[a]) === 'solid') - (level(facts[b]) === 'solid') || facts[a].r - facts[b].r || facts[b].m - facts[a].m || oldest(a, b)));
+    if (repeat === true) due.push(...known.filter((k) => !isDue(facts[k], now())).sort((a, b) => (level(facts[a]) === 'solid') - (level(facts[b]) === 'solid') || facts[a].r - facts[b].r || facts[b].m - facts[a].m || oldest(a, b)));
     this.s = {
       n: 0, spent: 0, asked: 0, last: null, open: new Map(), learned: [], drill: [], fresh,
-      own: this.shuffleBlocks(due.filter((k) => split(k)[0] === main)), old: this.shuffleBlocks(due.filter((k) => split(k)[0] !== main)),
+      own: this.shuffleBlocks(due.filter((k) => split(k)[0] === main)), old: [...this.shuffleBlocks(due.filter((k) => split(k)[0] !== main)), ...this.shuffleBlocks(faded)],
       ownSpent: 0, oldSpent: 0,
       stats: { learned: [], known: [], checked: 0, checkedRight: 0, parked: [], mixups: [], right: 0, wrong: 0 },
     };
@@ -142,14 +151,14 @@ export class Sitting {
     const now = this.now();
     const f = (facts[q.key] ??= { s: 0, ok: 0, r: 0, t: 0, m: 0, k: 0 });
     let o = s.open.get(q.key);
-    const good = right && !slow, due = isDue(f, now);
+    const good = right && !slow, due = isDue(f, now), was = { ...f }; // what was solid is learned again more quickly
     note(f, right, Math.min(ms, 60000), now);
 
     if (q.phase === 'recheck') {
       s.stats.checked++;
       if (good) { if (due) { f.r++; f.t = now; } s.stats.checkedRight++; s.learned.push(q.key); } // repeated early: fine, but it proves little
       else if (right) { o = { ok: NEED - 1, due: s.n + GAPS[1], miss: 0, back: true }; s.open.set(q.key, o); f.t = now; s.stats.checkedRight++; }
-      else { f.r = 0; f.k = 0; o = { ok: 1, due: s.n + GAPS[0], miss: 1, back: true }; s.open.set(q.key, o); }
+      else { f.r = level(was) === 'solid' ? 1 : 0; f.k = 0; o = { ok: 1, due: s.n + GAPS[0], miss: 1, back: true }; s.open.set(q.key, o); }
     } else if (q.phase === 'filler') {
       if (!right) {
         s.learned = s.learned.filter((k) => k !== q.key);

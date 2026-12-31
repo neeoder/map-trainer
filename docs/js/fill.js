@@ -32,6 +32,7 @@ export class Fill {
     if (this.closed) return;
     map.pulse = null; map.onTap = () => this.focus();
     this.render();
+    map.measure = () => { if (this.paused) this.turned = true; else map.setInset(covered(this.root, map)); };
     map.setInset(covered(this.root, map, 70));
     map.fit(section.frame ?? (section.id && v.frames[section.id]) ?? v.frames.all, 0);
     this.focus();
@@ -45,7 +46,7 @@ export class Fill {
   /** Covers everything and stops the clock, or goes on. */
   pause() {
     if (this.closed || this.over) return;
-    if (this.paused) { this.last += performance.now() - this.paused; this.paused = 0; this.render(); return this.focus(); }
+    if (this.paused) { this.last += performance.now() - this.paused; this.paused = 0; this.render(); if (this.turned) { this.turned = false; this.map.settle(); } return this.focus(); }
     this.draft = this.root.querySelector('#fill')?.value; this.paused = performance.now(); clearTimeout(this.timer); this.render();
     this.root.querySelector('.pause button').focus({ preventScroll: true });
   }

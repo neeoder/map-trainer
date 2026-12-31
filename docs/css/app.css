@@ -239,6 +239,30 @@ kbd { position: absolute; right: 8px; bottom: 6px; font: inherit; font-size: 12p
 .hits button:hover, .hits [aria-selected=true] { background: var(--raised); }
 .hits b { font-weight: 600; } .hits .dim { font-weight: 400; }
 .under { position: absolute; left: 0; right: 0; bottom: 0; }
+/* the slider through the day, with the colours of the hours, and the strip of times in the questions */
+.clock { display: grid; gap: 8px; position: sticky; bottom: -14px; background: var(--panel); margin-bottom: -14px; padding-bottom: 14px; box-shadow: 0 -8px 8px var(--panel); } /* below the text about a country: when that gets a line more, nothing may slide away from under the finger */
+.clock .now { display: flex; align-items: center; gap: 10px; }
+.clock .now span { flex: 1; min-width: 0; font-size: 15px; line-height: 1.25; min-height: 2.5em; display: grid; align-content: center; } /* always as high as two lines, so that the map stays where it is */
+.clock .now button { min-height: 40px; }
+.clock .now .round { width: 40px; }
+.clock .now [aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+.clock .now button:disabled { opacity: .45; cursor: default; }
+#when { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; min-width: 3ch; }
+#hour { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; margin: -4px 0; background: none; cursor: grab; touch-action: none; }
+#hour:active { cursor: grabbing; }
+#hour::-webkit-slider-runnable-track { height: 18px; border-radius: 9px; background: var(--day); }
+#hour::-moz-range-track { height: 18px; border-radius: 9px; background: var(--day); }
+#hour::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 34px; margin-top: -8px; border-radius: 7px; background: var(--text); border: 3px solid var(--panel); box-sizing: border-box; }
+#hour::-moz-range-thumb { width: 14px; height: 34px; border-radius: 7px; background: var(--text); border: 3px solid var(--panel); box-sizing: border-box; }
+#place { display: grid; gap: 7px; }
+.there { display: flex; align-items: center; gap: 10px; }
+.there i { width: 16px; height: 16px; border-radius: 5px; flex: none; }
+.there b { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.there .sol { min-width: 0; }
+.strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); gap: 6px; }
+.strip button { padding: 0; min-height: 44px; border-radius: 8px; color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; }
+.strip button.light { color: #1d1a12; }
+.strip button:hover { filter: brightness(1.12); }
 .under .panel { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
 body:not(.moved) .zoom button[data-v=fit] { visibility: hidden; }
@@ -262,6 +286,9 @@ body:not(.moved) .zoom button[data-v=fit] { visibility: hidden; }
   #ui > .quiz { pointer-events: auto; }
   .quiz .panel { box-shadow: none; }
   .chips { max-height: none; }
+  .strip { grid-template-columns: repeat(8, 1fr); gap: 4px; }
+  .strip button { min-height: 42px; font-size: 14px; }
+  .panel:has(.strip) { padding: 0; border: 0; background: none; }
   .zoom { position: fixed; }
   .under { right: auto; width: 380px; }
   .under .panel { max-height: calc(100dvh - 80px); }

@@ -62,6 +62,7 @@ const license = (p) => fs.readFileSync(at(`node_modules/${p}`), 'utf8').trim();
 fs.writeFileSync(DOCS + 'licenses.txt', `Map Trainer uses the work of others:
 
 Borders, places, seas, rivers and mountains: Natural Earth (naturalearthdata.com), public domain.
+Time zones: IANA Time Zone Database (iana.org/time-zones), public domain.
 Flags of the countries: flag-icons, github.com/lipis/flag-icons
 Flags of the German and US states: Wikimedia Commons, listed at the end
 Font: Geist, github.com/vercel/geist-font

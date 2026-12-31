@@ -125,6 +125,9 @@ export function answer(right) {
     for (const i of set) press(`[data-do=flip][data-v="${i}"]`);
     if (!right) press(`[data-do=flip][data-v="${wrong ?? set[0]}"]`);
     if ($('[data-do=check]').disabled) press('[data-do=show]'); else press('[data-do=check]');
+  } else if (q.form === 'strip') {
+    if ($$('[data-do=cell]').length < 20) bad('hardly any times to choose from');
+    press(`[data-do=cell][data-v="${right ? t.diff(q.item) : t.cells().find((c) => c.d !== t.diff(q.item)).d}"]`);
   } else if (quiz.options) press(`[data-do=pick][data-v="${right ? q.item : quiz.options.find((i) => i !== q.item)}"]`);
   else if ($('.answer input')) {
     const e = $('.answer input'); e.value = !right ? 'Xyzzy' : t.id === 'lang' ? name(answerOf(t, q.item)).split(/, | und | and /)[0] : name(answerOf(t, q.item));
@@ -232,6 +235,40 @@ export async function finalTest(id, region = 'all', { skill = 0.8, lang = 'de' }
   return { questions: n, wrong, page: location.hash, result: $('.sheet')?.innerText.slice(0, 300), problems: problems.length };
 }
 
+/** The time zones in Look around: every section, the slider, and taps on countries with one and with several zones. The times are compared with what the browser says. */
+async function zonePages(lang, open) {
+  const { map } = trainer, all = await (await fetch('data/zones.json')).json(), told = (z, t) => new Date(t).toLocaleTimeString('de', { timeZone: z, hour: 'numeric', minute: '2-digit' }).replace(/^0(\d)/, '$1');
+  const at = () => { const m = +$('#hour').value, d = new Date(); d.setHours(0, m, 0, 0); return d.getTime(); }; let taps = 0, sections = 0;
+  await open('#map/zone', 400);
+  for (const v of $$('[data-change=view] option').map((o) => o.value)) {
+    await open(`#map/zone/${v}`, 350); look(); sections++;
+    if (!map.zones || $('[data-do=lit]')) { bad('no time zones on the map'); continue; }
+    for (const m of [30, 725, 1380]) {
+      const e = $('#hour'); e.value = m; e.dispatchEvent(new Event('input', { bubbles: true })); await wait(40);
+      if ($('#when').textContent !== told(undefined, at())) bad(`the slider says ${$('#when').textContent} instead of ${told(undefined, at())}`);
+      for (const n of map.names) { const [id, i] = n.id.split('~'), z = i === undefined ? all.home[id] : all.parts[+i].z; if (n.forms[0].text !== told(z, at())) bad(`${n.id}: ${n.forms[0].text} on the map, but it is ${told(z, at())}`); }
+      map.render(); if (map.written.length < 3) bad('hardly any times on the map');
+    }
+    const f = () => map.free(), seen = map.names.filter((n) => { const [x, y, facing = 1] = map.toScreen(...n.at[0]), g = f(); return facing > 0.4 && x > g.x + 8 && x < g.x + g.w - 8 && y > g.y + 8 && y < g.y + g.h - 8; }), parts = seen.filter((n) => n.id.includes('~'));
+    for (const n of new Set([seen[0], seen[seen.length >> 1], seen.at(-1), parts[0], parts.at(-1)].filter(Boolean))) {
+      const [x, y] = map.toScreen(...n.at[0]); if (document.elementFromPoint(x, y) !== $('#stage canvas')) continue;
+      const who = (map.nameAt(x, y) ?? n.id).split('~')[0]; tap([x, y]); await wait(30); taps++; look(); where = `${lang} ${innerWidth} ${location.hash} ${n.id}`;
+      const card = $('#place').innerText, z = map.zones.chosen?.part != null ? all.parts[map.zones.chosen.part].z : all.home[map.zones.chosen?.id];
+      if (!map.zones.chosen) { bad('the tap chose nothing'); continue; }
+      if (map.nameAt(x, y) === undefined && map.zones.chosen.id !== who && !map.shapes.some((s) => s.id === who && s.area < 1e5)) bad(`the tap means ${map.zones.chosen.id}`);
+      if (!card.includes(told(z, at()))) bad(`the card doesn't say ${told(z, at())}: ${card.slice(0, 60)}`);
+      const g = f(), sea = [...Array(400)].map((_, k) => [g.x + 8 + ((k % 20) / 19) * (g.w - 16), g.y + 8 + (Math.floor(k / 20) / 19) * (g.h - 16)]).find((p) => !map.nameAt(...p) && !map.hit(...p) && map.names.every((o) => { const q = map.toScreen(...o.at[0]); return Math.hypot(q[0] - p[0], q[1] - p[1]) > 26; }) && document.elementFromPoint(...p) === $('#stage canvas'));
+      if (sea) { tap(sea); await wait(20); if (map.zones.chosen) bad('a tap on the sea does not close the card'); }
+      map.fit(map.lastFrame, 0);
+    }
+  }
+  const was = !!store.names; press('[data-do=names]'); await wait(20); if (!!store.names === was || $('[data-do=names]').hidden) bad('the button for the names'); press('[data-do=names]');
+  press('[data-do=now]'); await wait(20); if (!$('#tonow').disabled) bad('"Now" does nothing');
+  press('[data-do=day]'); await wait(700); if ($('#tonow').disabled) bad('the day does not pass'); press('[data-do=day]'); const stop = $('#hour').value; await wait(200); if ($('#hour').value !== stop) bad('the day does not stop'); press('[data-do=now]');
+  await open('#map/place', 200); if (map.zones) bad('the colours of the hours stay on other topics');
+  return { sections, taps };
+}
+
 /** Every page, and "Look around" for every topic and section: is the map section centred, and does a tap show its card? Also the button for the globe
     and the switch that highlights everything. `globe` and `lit`: how they stand meanwhile. */
 export async function pages(lang, { topics = trainer.topics, globe = false, lit = false } = {}) {
@@ -249,6 +286,7 @@ export async function pages(lang, { topics = trainer.topics, globe = false, lit 
     press('.page > .view'); await wait(30);
   }
   for (const t of topics) {
+    if (t.id === 'zone') { const z = await zonePages(lang, open); taps += z.taps; continue; }
     await open(`#map/${t.id}`, 130);
     if (!!$('.tools .view') !== !!globeKey(t)) bad('the button for the globe is missing, or there without a reason');
     if ($('.tools .view')) for (let i = 0; i < 2; i++) { const was = !!map.view.globe; press('.tools .view'); await wait(130); if (!!map.view.globe === was) bad('the button does not change the map'); look(); }

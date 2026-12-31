@@ -2,6 +2,7 @@
 import { ui, tr, name, loadView, loadLayer, loadFlags, places, answerOf, pairText, thing, tappedName, flag, match, hookOf } from './data.js';
 import { difference, known } from './hints.js';
 import { store, save } from './store.js';
+import { level } from './learn.js';
 import { total, bar, countTime, countAnswer, uncount } from './count.js';
 import { prepare, middle } from './map.js';
 import { WHOLE, around, centre, outlineOf, wrap, mix, prepareLayer } from './globe.js';
@@ -52,7 +53,7 @@ export async function showMap(map, topic, group) {
   map.byPart = topic.kind === 'cont';
   map.quiet = !['country', 'state', 'terr'].includes(topic.kind);
   map.asked = new Set(topic.items);
-  map.sets = null; map.layer = null;
+  map.sets = null; map.layer = null; map.zones = null;
   if (topic.kind === 'set') map.sets = topic.things;
   if (topic.layer) {
     const file = await loadLayer(topic.layer);
@@ -112,6 +113,7 @@ export class Quiz {
     const q = this.engine.next();
     if (!q) return this.finish();
     const { map } = this;
+    q.solid = level(store.facts[q.key]) === 'solid';
     Object.assign(this, { q, phase: 'load', given: null, result: null, said: null, options: null, on: null, typo: false, country: null, heard: false, thought: null, draft: null });
     if (q.topic.flag) await loadFlags(q.topic.flag);
     if (!(await this.prepare())) return;
@@ -138,6 +140,7 @@ export class Quiz {
     if (this.paused) { this.draft = this.root.querySelector('.answer input')?.value; clearTimeout(this.timer); hush(); this.map.pulse = null; this.render(); return this.root.querySelector('.pause button').focus({ preventScroll: true }); }
     if (this.phase === 'right') return this.next();
     if (this.phase === 'mixup') this.contrast(); else this.render();
+    if (this.turned) { this.turned = false; this.map.settle(); } // the phone was turned during the pause
     (this.root.querySelector('.answer input') ?? this.root.querySelector('[data-do=pause]')).focus({ preventScroll: true });
   }
 
@@ -155,7 +158,8 @@ export class Quiz {
   /** Moves the part of the map that belongs to the question into the space that is free. */
   show() {
     const { q, map } = this;
-    map.setInset(covered(this.root, map, q.form === 'multi' ? undefined : q.form === 'tap' ? 70 : 132));
+    map.measure = () => { if (this.paused || this.closed) { this.turned = true; return null; } map.setInset(covered(this.root, map)); return this.phase === 'ask' ? null : anchorOf(map, q.topic, q.item); };
+    map.setInset(covered(this.root, map, q.form === 'multi' || q.form === 'strip' ? undefined : q.form === 'tap' ? 70 : 132));
     map.fit(this.frame(this.view, q.topic.group.get(q.item), q));
   }
 
@@ -263,7 +267,7 @@ export class Quiz {
     if (right) {
       if (navigator.vibrate && touch()) navigator.vibrate(12);
       const note = this.result.known && q.topic.id === 'cap' && thing(q.topic, q.item).note;
-      this.timer = setTimeout(async () => { await talk; if (this.q === q && this.phase === 'right' && !this.closed && !this.paused) this.next(); }, note ? 3200 : this.typo ? 2200 : q.topic.only === 'name' && typing() ? 1800 : q.form !== 'tap' ? DIRECT + 350 : DIRECT);
+      this.timer = setTimeout(async () => { await talk; if (this.q === q && this.phase === 'right' && !this.closed && !this.paused) this.next(); }, note ? 3200 : this.typo ? 2200 : q.form === 'strip' ? 1700 : q.topic.only === 'name' && typing() ? 1800 : q.form !== 'tap' ? DIRECT + 350 : DIRECT);
     } else if (q.form !== 'pick' || map.view) {
       // make sure that the right place is in sight and not behind the panel
       const a = anchorOf(map, q.topic, q.item);
@@ -289,7 +293,8 @@ export class Quiz {
       if (p && text) map.labels.push({ x: p[0], y: p[1], text, color: c.wrong });
     }
     const more = q.topic.only; // something about the place was asked, the place itself was marked all along
-    this.colour(q.item, more ? c.accent : c.right, true);
+    if (q.topic.same) { for (const i of q.topic.same(q.item)) map.paint.set(i, { fill: q.topic.tint(q.item) }); this.colour(q.item, q.topic.tint(q.item)); map.paint.set(q.item, { fill: q.topic.tint(q.item), line: c.accent }); } // everywhere it is just as late
+    else this.colour(q.item, more ? c.accent : c.right, true);
     const a = anchorOf(map, q.topic, q.item);
     if (a) {
       const dot = q.topic.capital && map.view.dots?.[q.item], o = thing(q.topic, q.item);
@@ -372,6 +377,7 @@ export class Quiz {
       const b = this.root.querySelector('[data-do=check]'); b.textContent = this.checkText(); b.disabled = !this.on.size && !this.q.topic.none;
       return;
     }
+    if (what === 'cell') { if (this.phase !== 'ask') return; const t = this.q.topic, right = +value === t.diff(this.q.item); this.said = right ? null : t.cells().find((c) => c.d === +value).text; return this.answer(right); }
     if (what === 'reveal') { if (this.phase === 'ask') { this.thought = this.thinking(); this.phase = 'revealed'; this.render(); this.readOut(); } return; }
     if (what === 'say') return speak(value);
     if (what === 'knew') return this.phase === 'revealed' && this.answer(value === '1');
@@ -442,7 +448,7 @@ export class Quiz {
 
   question() {
     const { q, phase } = this, t = q.topic, o = thing(t, q.item), done = phase === 'right';
-    const tag = q.phase === 'drill' ? `<b class="tag warn">${tr('Mix-up training', 'Verwechslung')}</b>` : q.phase === 'new' ? `<b class="tag">${tr('new', 'neu')}</b>` : q.phase === 'recheck' ? `<b class="tag">${tr('re-check', 'Kontrolle')}</b>` : '';
+    const tag = q.phase === 'drill' ? `<b class="tag warn">${tr('Mix-up training', 'Verwechslung')}</b>` : q.phase === 'new' ? `<b class="tag">${tr('new', 'neu')}</b>` : q.phase === 'recheck' ? `<b class="tag">${q.solid ? tr('refresh', 'Auffrischen') : tr('re-check', 'Kontrolle')}</b>` : '';
     const head = `<div class="kind">${tr(...t.one)}${tag}</div>`;
     const tick = done ? `<span class="tick">${icon('ok')}</span>` : '';
     const line = (s) => (s ? `<div class="how">${s}</div>` : '');
@@ -455,7 +461,7 @@ export class Quiz {
       if (q.form === 'tap') return `${head}<div class="big">${esc(name(answerOf(t, q.item)))}${tick}</div>${line(phase === 'ask' ? (t.kind === 'country' ? tr('Tap its country.', 'Tippe das Land dazu an.') : tr('Tap its state.', `Tippe ${t.location === 'st-DE' ? 'das Bundesland' : 'den Bundesstaat'} dazu an.`)) : esc(name(o)))}`;
       return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr('What is its capital?', 'Wie heißt die Hauptstadt?') : esc(name(answerOf(t, q.item))))}`;
     }
-    if (t.only) return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr(...t.ask) : phase === 'right' ? esc(name(answerOf(t, q.item))) : '')}`;
+    if (t.only) return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? tr(...(t.asks?.(q.item) ?? t.ask)) : phase === 'right' ? esc(name(answerOf(t, q.item))) : '')}`;
     if (q.form === 'tap' || phase !== 'ask') return `${head}<div class="big">${esc(name(o))}${tick}</div>${line(phase === 'ask' ? (!onGlobe(t) ? tr('Tap it on the map.', 'Tippe auf die Stelle in der Karte.') : anywhere(t, q.item) ? tr('Turn the globe and tap it.', 'Dreh den Globus und tippe darauf.') : tr('Tap it on the globe.', 'Tippe auf die Stelle auf dem Globus.')) : owner(t, q.item))}`;
     return `${head}<div class="big">${tr('What is this called?', 'Wie heißt das?')}</div>`;
   }
@@ -471,6 +477,7 @@ export class Quiz {
         const list = t.sorted ? [...this.options].sort((a, b) => name(t.option(a)).localeCompare(name(t.option(b)), ui.lang)) : this.options;
         return `<div class="panel"><div class="chips">${list.map((i) => `<button data-do="flip" data-v="${i}" aria-pressed="${this.on.has(i)}">${esc(name(t.option(i)))}</button>`).join('')}</div><div class="two"><button data-do="show">${tr("Don't know", 'Weiß ich nicht')}</button><button class="main" data-do="check" ${this.on.size || t.none ? '' : 'disabled'}>${this.checkText()}</button></div></div>`;
       }
+      if (q.form === 'strip') return `<div class="panel"><div class="strip">${t.cells().map((c) => `<button data-do="cell" data-v="${c.d}" style="background:${c.color}" ${c.light ? 'class="light"' : ''}>${c.text}</button>`).join('')}</div><button data-do="show">${tr("Don't know", 'Weiß ich nicht')}</button></div>`;
       if (this.options) return `<div class="options ${q.form}">${this.options.map((i, n) => `<button data-do="pick" data-v="${i}">${q.form === 'pick' ? flag(i, 'large') : esc(name(answerOf(t, i)))}<kbd>${n + 1}</kbd></button>`).join('')}</div>`;
       if (typing()) return `<div class="answer"><input type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="${tr('Your answer', 'Deine Antwort')}" placeholder="${t.field ? tr(...t.field) : tr('Type the name', 'Namen eintippen')}"><button class="main" data-do="check">${tr('Check', 'Prüfen')}</button><button class="ghost" data-do="show">${tr("Don't know", 'Weiß ich nicht')}</button></div>`;
       return `<button class="main wide" data-do="reveal">${t.only ? tr('Show the answer', 'Antwort zeigen') : tr('Show the name', 'Namen zeigen')}</button><p class="dim">${tr('Think of it first.', 'Überleg erst selbst.')}</p>`;

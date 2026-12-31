@@ -8,7 +8,7 @@ export const name = (o) => (ui.lang === 'de' ? o.de : o.en);
 
 const get = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); };
 const once = new Map();
-const keep = (url) => { if (!once.has(url)) once.set(url, get(url).catch((e) => { once.delete(url); throw e; })); return once.get(url); };
+export const keep = (url) => { if (!once.has(url)) once.set(url, get(url).catch((e) => { once.delete(url); throw e; })); return once.get(url); };
 export const loadView = (id) => keep(`data/map-${id}.json`);
 export const loadLayer = (id) => keep(`data/layer-${id}.json`);
 

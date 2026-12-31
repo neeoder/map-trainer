@@ -216,15 +216,18 @@ function picture(map, g, close) {
   g.fillStyle = c.space; g.fillRect(0, 0, map.w, map.h);
   g.beginPath(); g.arc(cx, cy, k, 0, 7); g.fillStyle = c.sea; g.fill();
   g.lineJoin = 'bevel'; g.lineCap = 'butt';
+  if (map.zones) bands(map, g);
   if (map.layer?.globe && map.layer.under && paint.size) seas(map, g, close);
   g.beginPath(); for (const a of G.grid) addLine(g, G, a); g.strokeStyle = c.grid; g.lineWidth = Math.min(1, thin); g.stroke();
   const groups = new Map(), lined = new Map(), add = (m, key, s) => { if (m.has(key)) m.get(key).push(s); else m.set(key, [s]); };
-  for (const s of G.shapes) { const p = paint.get(s.id) ?? paint.get(s.part); add(groups, p?.fill ?? c.land, s); if (p?.line) add(lined, p.line, s); }
+  for (const s of G.shapes) { const p = paint.get(s.id) ?? paint.get(s.part); add(groups, p?.fill ?? map.zones?.land(s.id) ?? c.land, s); if (p?.line) add(lined, p.line, s); }
   for (const [color, shapes] of groups) fill(g, G, shapes, color);
+  if (map.zones) zoneParts(map, g, G, close);
   fill(g, G, [{ rings: G.lakes }], c.sea);
   g.beginPath(); for (const a of G.lines) addLine(g, G, a); g.strokeStyle = c.border; g.lineWidth = Math.min(clamp(k / 500, 0.6, 1), thin); g.stroke();
   g.lineJoin = 'round';
   for (const [color, shapes] of lined) { trace(map, g, shapes, G); g.strokeStyle = color; g.lineWidth = 1.8; g.stroke(); }
+  if (map.zones?.chosen && map.zones.chosen.part == null && map.zones.land(map.zones.chosen.id)) { trace(map, g, G.shapes.filter((s) => s.id === map.zones.chosen.id), G); g.strokeStyle = c.accent; g.lineWidth = 2.4; g.stroke(); }
   if (map.lit?.split) { // the borders between continents or regions
     const { id, split } = map.lit, seams = (G.seams ??= {})[id] ??= G.sides.filter(([, a, b]) => split(a.part) !== split(b.part)).map(([n]) => G.arcs[n]);
     g.beginPath(); for (const a of seams) if (a.turn === G.turn) addLine(g, G, a); g.strokeStyle = c.seam; g.lineWidth = Math.min(2, close ? 1 : 9); g.lineCap = 'round'; g.stroke();
@@ -242,7 +245,7 @@ export function draw(map) {
     map.picture = null; clearTimeout(map.later); map.later = setTimeout(() => map.draw(), 170);
     return picture(map, g, CLOSE[map.pace > 28 ? 2 : 1]);
   }
-  const what = [Object.values(map.cam), map.w, map.h, dpr, map.lit?.id, ...[...map.paint].map(([id, p]) => [id, p.fill, p.line])].join();
+  const what = [Object.values(map.cam), map.w, map.h, dpr, map.lit?.id, map.zones?.key, ...[...map.paint].map(([id, p]) => [id, p.fill, p.line])].join();
   if (map.picture?.what !== what || map.picture.layer !== map.layer || map.picture.colors !== map.colors) {
     const own = (map.still ??= document.createElement('canvas'));
     if (own.width !== canvas.width) own.width = canvas.width; if (own.height !== canvas.height) own.height = canvas.height;
@@ -274,14 +277,17 @@ export function spread(map) {
 
 /** `data`: { arcs, open: arcs in the water between two seas, shapes: [{ id, a, km2, at, also }] }, see tools/seas.mjs. Rivers are not `closed`. */
 export function prepareLayer(data, closed = true) {
-  const shapes = data.shapes.map((s) => ({ id: s.id, part: s.id, also: !!s.also, at: s.at, closed, rings: s.a, area: (s.km2 ?? 0) / 6371 ** 2, arcs: [...new Set(s.a.flat().map((a) => (a < 0 ? ~a : a)))] })).sort((a, b) => b.area - a.area);
-  return { arcs: data.arcs.map((s) => ({ p: readArc(s), xy: [], front: [], at: 0, len: 0, all: false, cross: 0 })), open: new Set(data.open), shapes, key: '' };
+  const shapes = data.shapes.map((s) => ({ id: s.id, part: s.id, also: !!s.also, at: s.at, size: 0, closed, rings: s.a, area: (s.km2 ?? 0) / 6371 ** 2, arcs: [...new Set(s.a.flat().map((a) => (a < 0 ? ~a : a)))] })).sort((a, b) => b.area - a.area);
+  const arcs = data.arcs.map((s) => ({ p: readArc(s), xy: [], front: [], at: 0, len: 0, all: false, cross: 0 }));
+  for (const s of shapes) for (const r of closed ? s.rings : []) { const c = cap(r.map((a) => arcs[a < 0 ? ~a : a].p)); s.size += Math.abs(r.reduce((sum, a) => sum + (a < 0 ? -areaOf(arcs[~a].p, c.mid) : areaOf(arcs[a].p, c.mid)), 0)); }
+  const uses = new Map(); for (const s of shapes) for (const a of s.arcs) uses.set(a, (uses.get(a) ?? 0) + 1);
+  return { arcs, open: new Set(data.open), shapes, shared: [...uses].filter(([, n]) => n > 1).map(([a]) => a), key: '' };
 }
 
 /** Puts the borders of the seas, or whatever the layer has, on the screen. What lies behind is pushed to the edge and follows it the shorter way. A sea with the point
     opposite the viewer in it covers everything on the other side of its border, so for it the whole edge counts as one more border (`beyond`). */
-function lay(map, close = CLOSE[0]) {
-  const L = map.layer.globe, { x, y, k } = map.cam, [cx, cy] = middle(map), key = [x, y, k, cx, cy, close].join();
+function lay(map, close = CLOSE[0], L = map.layer.globe) {
+  const { x, y, k } = map.cam, [cx, cy] = middle(map), key = [x, y, k, cx, cy, close].join();
   if (L.key === key) return L;
   L.key = key;
   const [[r0, r1], [u0, u1, u2], [o0, o1, o2]] = axes(map.cam), near = close * close, limb = Math.max(1, k / 20) ** 2;
@@ -333,8 +339,8 @@ function visible({ xy, front }) {
   return out;
 }
 /** What lies on the land, the way it lies on the screen, for renderLayer in map.js: `path` to fill, `edge` to draw along (only in front). */
-function laid(map, close) {
-  const L = lay(map, close), { k } = map.cam, [cx, cy] = middle(map), out = [];
+function laid(map, close, L = lay(map, close)) {
+  const { k } = map.cam, [cx, cy] = middle(map), out = [];
   for (const s of L.shapes) {
     if (!s.arcs.some((n) => L.arcs[n].front.includes(1))) continue;
     const edge = new Path2D(), path = s.closed ? new Path2D() : edge;
@@ -349,6 +355,43 @@ function addSea(g, L, ring) {
   let open = false;
   for (const n of ring) { const { xy } = L.arcs[n < 0 ? ~n : n], m = xy.length; for (let i = 0; i < m; i += 2) { const q = n < 0 ? m - 2 - i : i; if (open) g.lineTo(xy[q], xy[q + 1]); else { g.moveTo(xy[q], xy[q + 1]); open = true; } } }
   g.closePath();
+}
+
+// ---- time zones, see zones.js
+
+export const laidOver = (map, L) => laid(map, CLOSE[0], lay(map, CLOSE[0], L));
+
+/** The sea in the colours of the times of day, one band for each 15 degrees. */
+function bands(map, g) {
+  const [r, u, o] = axes(map.cam), [cx, cy] = middle(map), { k } = map.cam, W = 49, H = 37, at = new Float32Array(W * H * 2), front = new Uint8Array(W * H);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const v = vector([-180 + i * 7.5, -90 + j * 5]), n = j * W + i; let x = dot(v, r), y = dot(v, u);
+    front[n] = dot(v, o) >= 0 ? 1 : 0; if (!front[n]) { const l = Math.hypot(x, y) || 1; x /= l; y /= l; }
+    at[n * 2] = cx + k * x; at[n * 2 + 1] = cy - k * y;
+  }
+  for (let h = -12; h < 12; h++) { // -12 and +12 are the same time, only on another day
+    g.beginPath();
+    for (const i of [(h * 2 + 23 + 48) % 48, h * 2 + 24]) for (let j = 0; j < H - 1; j++) {
+      const a = j * W + i, q = [a, a + 1, a + 1 + W, a + W]; if (!q.some((n) => front[n])) continue;
+      q.forEach((n, m) => (m ? g.lineTo : g.moveTo).call(g, at[n * 2], at[n * 2 + 1])); g.closePath();
+    }
+    g.fillStyle = g.strokeStyle = map.zones.sea(h); g.lineWidth = 1; g.fill(); g.stroke();
+  }
+}
+
+/** The other time zones of large countries, each cut off at the outline of its country. */
+function zoneParts(map, g, G, close) {
+  const { zones: Z, colors: c } = map, L = lay(map, close, Z.globe), paths = new Map(laid(map, close, L).map((s) => [+s.id, s])), lines = new Path2D();
+  for (const n of L.shared) addLine(lines, L.arcs[n], L.arcs[n]);
+  for (const id in Z.of) {
+    const own = G.shapes.filter((s) => s.id === id && s.rings.some((r) => r.on)), parts = Z.of[id].filter((i) => paths.has(i)); if (!own.length || !parts.length) continue;
+    g.save(); g.beginPath(); for (const s of own) for (const r of s.rings) if (r.on) addRing(g, G, r); g.clip();
+    for (const i of parts) { g.strokeStyle = Z.part(i); g.lineWidth = 6; g.stroke(paths.get(i).edge); }
+    for (const i of parts) { g.fillStyle = Z.part(i); g.fill(paths.get(i).path); }
+    g.strokeStyle = c.border; g.lineWidth = 0.9; g.stroke(lines);
+    if (Z.chosen?.id === id && Z.chosen.part != null && paths.has(Z.chosen.part)) { g.strokeStyle = c.accent; g.lineWidth = 4.8; g.stroke(paths.get(Z.chosen.part).edge); }
+    g.restore();
+  }
 }
 
 const mixed = new Map();

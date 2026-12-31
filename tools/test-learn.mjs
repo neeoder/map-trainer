@@ -66,7 +66,7 @@ for (let day = 1, sit = 1; day <= Number(process.argv[5] ?? 8); day++) {
 }
 console.log('minutes until everything of a topic is learned:', Object.entries(finishedAt).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
 
-// the breaks before the re-checks: an hour (difficult) or four, four hours, another day; solid places never come back
+// the breaks before the re-checks: an hour (difficult) or four, four hours, another day; solid places after weeks, see test-refresh.mjs
 {
   const h = 3600e3, at = (hour) => new Date(2026, 11, 25, hour).getTime(), f = { s: 2, ok: 3, r: 0, k: 0, m: 0, t: at(10) };
   check(!isDue(f, at(13)) && isDue(f, at(14)), 'the first re-check comes after four hours');
@@ -75,8 +75,8 @@ console.log('minutes until everything of a topic is learned:', Object.entries(fi
   f.r = 2; check(!isDue(f, at(23)) && isDue(f, at(28)), 'the third one on another day');
   f.t = at(23); check(!isDue(f, at(29)) && isDue(f, at(31)), 'after a late evening not before eight hours');
   f.t = at(26); check(!isDue(f, at(29)) && isDue(f, at(34)), 'a sitting at two in the morning belongs to the evening');
-  f.r = 3; check(dueAt(f) === Infinity, 'solid places do not come back');
-  const k = { s: 2, ok: 3, r: 0, k: 1, m: 0, t: at(10) }; check(!isDue(k, at(13)) && isDue(k, at(14)), 'what was known from the start is checked once, after four hours'); k.r = 1; check(dueAt(k) === Infinity, 'and never again');
+  f.r = 3; check(dueAt(f) > f.t + 11 * 24 * h, 'solid places do not come back for weeks');
+  const k = { s: 2, ok: 3, r: 0, k: 1, m: 0, t: at(10) }; check(!isDue(k, at(13)) && isDue(k, at(14)), 'what was known from the start is checked once, after four hours'); k.r = 1; check(dueAt(k) > k.t + 11 * 24 * h, 'and then not for weeks');
 }
 // "only repeat": nothing new, what is due counts, what is not due yet does not move
 {
