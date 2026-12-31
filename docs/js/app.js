@@ -193,7 +193,7 @@ async function mapPage(id, viewId) {
   root.innerHTML = `<div class="tabs"><button class="round" data-do="go" data-v="#" aria-label="${tr('Back', 'Zurück')}">${icon('back')}</button>
       ${vs.length > 1 ? `<select data-change="view" aria-label="${tr('Section', 'Ausschnitt')}">${vs.map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${name(VIEWS.find((y) => y.id === x))}</option>`).join('')}</select>` : ''}
       <select data-change="colour" aria-label="${tr('Colours show', 'Farben zeigen')}">${topics.map((x) => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${name(x)}</option>`).join('')}</select>
-      <div class="tools">${time ? '' : `<button data-do="lit" aria-pressed="${!!store.lit}">${tr('Highlight all', 'Alle hervorheben')}</button>`}<button data-do="names" aria-pressed="${!!store.names}" ${store.lit || time ? '' : 'hidden'}>${tr('Names', 'Namen')}</button><button class="round" data-do="search" aria-label="${tr('Find a place', 'Ort suchen')}" title="${tr('Find a place', 'Ort suchen')}">${icon('find')}</button>${viewButton(st)}</div><span class="space"></span>${langSwitch()}</div>
+      <div class="tools">${time ? '' : `<button data-do="lit" aria-pressed="${!!store.lit}">${tr('Highlight all', 'Alle hervorheben')}</button>`}<button data-do="names" aria-pressed="${!!(time ? store.zoneNames : store.names)}" ${store.lit || time ? '' : 'hidden'}>${tr('Names', 'Namen')}</button><button class="round" data-do="search" aria-label="${tr('Find a place', 'Ort suchen')}" title="${tr('Find a place', 'Ort suchen')}">${icon('find')}</button>${viewButton(st)}</div><span class="space"></span>${langSwitch()}</div>
     ${zoomButtons()}<div class="under foot"><div class="panel" id="card">${time ? `<div id="place"></div>${clockPanel()}` : ''}</div></div>`;
   if (held) root.querySelector(`[data-do=${held}]`)?.focus({ preventScroll: true });
   const room = () => { const p = root.querySelector('.under').getBoundingClientRect(), top = Math.max(...['.tabs', '.tools'].map((s) => root.querySelector(s).getBoundingClientRect().bottom)) + 4; map.setInset(beside() ? { top, left: p.right, right: 0, bottom: 0 } : { top, bottom: p.height + 8, left: 0, right: 0 }); const zoom = root.querySelector('.zoom'), f = map.free(); zoom.style.top = `${f.y + f.h / 2}px`; map.covers = [zoom, document.getElementById('card')].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.x - 4, r.y - 4, r.width + 8, r.height + 8]); };
@@ -235,7 +235,7 @@ async function mapPage(id, viewId) {
   }
   found = null; looking = { here, draw, topic: st, times: time ? () => { times(); room(); } : null };
   if (time) keepTime(times);
-  map.measure = () => { room(); return chosen && spot(chosen); };
+  map.measure = () => { if (time) times(); room(); return chosen && spot(chosen); };
   map.onTap = (x, y) => {
     if (finder.open) return finder.close(false);
     if (time) {
@@ -347,7 +347,7 @@ root.addEventListener('click', (e) => {
     if (home) { chosen.on = colourBy + home; history.replaceState(null, '', `#map/${colourBy}/${home}`); }
     route(); return root.querySelector(`[data-do=globe][data-v="${v}"]${b.matches('.view') ? '.view' : ':not(.view)'}`)?.focus({ preventScroll: true });
   }
-  if (what === 'lit' || what === 'names') { store[what] = !store[what]; save(); b.setAttribute('aria-pressed', store[what]); if (!looking?.times) root.querySelector('[data-do=names]').hidden = !store.lit; return looking?.draw(); }
+  if (what === 'lit' || what === 'names') { const k = looking?.times ? 'zoneNames' : what; store[k] = !store[k]; save(); b.setAttribute('aria-pressed', store[k]); if (!looking?.times) root.querySelector('[data-do=names]').hidden = !store.lit; return looking?.draw(); }
   if (what === 'day') { if (!looking?.times) return showDay(b); return playDay(looking.times); }
   if (what === 'now') { stopDay(); setMoment(null); return looking.times(); }
   if (what === 'smooth') { store.smooth = !store.smooth; save(); useColours(); route(); return root.querySelector('[data-do=smooth]').focus({ preventScroll: true }); }

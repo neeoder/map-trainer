@@ -66,8 +66,8 @@ export const spotOf = (map, Z, i) => (Z.globe ? Z.layer.shapes.find((s) => s.id 
 
 /** The time in every zone as text for the map: the large ones first, and not the same time again right beside it. */
 export function zoneNames(map, Z, chosen) {
-  const { t } = moment(), base = atUtc(t), out = [], areas = new Map();
-  const put = (id, at, area, zone, sub) => { if (at && area) { const text = clock(base + offset(zone, t)); out.push({ id, at: [at], size: Math.sqrt(area), least: store.names ? 0 : 24, apart: store.names ? 0 : 84, forms: store.names && sub ? [{ text, sub }, { text }] : [{ text }] }); } };
+  const { t } = moment(), base = atUtc(t), out = [], areas = new Map(), room = map.free().w, least = Math.min(24, room / 38), apart = Math.max(46, Math.min(84, room / 8)); // without names only as many times as leave the colours to be seen
+  const put = (id, at, area, zone, sub) => { if (at && area) { const text = clock(base + offset(zone, t)); out.push({ id, at: [at], size: Math.sqrt(area), least: store.zoneNames ? 0 : least, apart: store.zoneNames ? 0 : apart, forms: store.zoneNames && sub ? [{ text, sub }, { text }] : [{ text }] }); } };
   for (const s of map.shapes) areas.set(s.id, (areas.get(s.id) ?? 0) + s.area);
   for (const [id, area] of areas) if (Z.home[id] && !Z.of[id] && !(chosen?.id === id)) put(id, map.anchor(id), area, Z.home[id], tappedName(id));
   for (const id in Z.of) for (const i of Z.of[id]) if (!(chosen?.id === id && chosen.part === i)) put(`${id}~${i}`, spotOf(map, Z, i), Z.globe ? Z.layer.shapes.find((s) => s.id === String(i)).size : Z.shapes[i].area, Z.parts[i].z, null);

@@ -5,7 +5,7 @@ import { SHARED } from './sync.js';
 import { asked } from './learn.js';
 
 export const KEY = 'map-trainer';
-const blank = () => ({ v: 1, lang: (globalThis.navigator?.language ?? 'en').startsWith('de') ? 'de' : 'en', minutes: 30, naming: 'auto', voice: false, on: {}, globe: { cont: true, other: false, sea: true, land: true }, lit: false, names: true, smooth: false, facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {}, at: {}, wiped: 0, parts: {} }); // and `dev`, once it is connected with others
+const blank = () => ({ v: 1, lang: (globalThis.navigator?.language ?? 'en').startsWith('de') ? 'de' : 'en', minutes: 30, naming: 'auto', voice: false, on: {}, globe: { cont: true, other: false, sea: true, land: true }, lit: false, names: true, zoneNames: false, smooth: false, facts: {}, pairs: {}, times: {}, notes: {}, sittings: 0, days: {}, spent: {}, mixed: {}, at: {}, wiped: 0, parts: {} }); // and `dev`, once it is connected with others
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } };
 
 const saved = read();

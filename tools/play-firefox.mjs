@@ -150,7 +150,7 @@ async function realNew(p, lang) {
   await js(`document.querySelector('[data-do=lang][data-v=${lang}]').click(); await wait(300); return '1';`);
   for (const kind of ['mouse', 'touch']) for (const globe of [false, true]) {
     const click = async ([x, y], ms = 400) => { await p.act(point('one', kind, [['move', x, y], ['down'], ['up']])); await wait(ms); }, how = `${kind}, ${globe ? 'globe' : 'flat'}`;
-    await js(`if (q && !q.closed) q.finish(true); Object.assign(trainer.store, { names: false, globe: { other: ${globe} } }); map.turned = null; return "1";`);
+    await js(`if (q && !q.closed) q.finish(true); Object.assign(trainer.store, { globe: { other: ${globe} } }); map.turned = null; return "1";`);
     await open('#'); await open('#map/zone'); await wait(500);
     const cam = () => js('return JSON.stringify([map.cam.x, map.cam.y]);'), was = await cam(), handle = await js("const e = document.getElementById('hour'), b = e.getBoundingClientRect(); return JSON.stringify([b.left + 7 + (b.width - 14) * (+e.value / 1435), b.top + b.height / 2, b.left + 7, b.width - 14]);");
     const to = Math.round(handle[2] + handle[3] / 4), steps = [1, 2, 3, 4].map((i) => ['move', Math.round(handle[0] + ((to - handle[0]) * i) / 4), Math.round(handle[1])]);

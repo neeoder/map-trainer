@@ -262,7 +262,7 @@ async function zonePages(lang, open) {
       map.fit(map.lastFrame, 0);
     }
   }
-  const was = !!store.names; press('[data-do=names]'); await wait(20); if (!!store.names === was || $('[data-do=names]').hidden) bad('the button for the names'); press('[data-do=names]');
+  const was = !!store.zoneNames; press('[data-do=names]'); await wait(20); if (!!store.zoneNames === was || !store.names || $('[data-do=names]').hidden) bad('the button for the names'); press('[data-do=names]');
   press('[data-do=now]'); await wait(20); if (!$('#tonow').disabled) bad('"Now" does nothing');
   press('[data-do=day]'); await wait(700); if ($('#tonow').disabled) bad('the day does not pass'); press('[data-do=day]'); const stop = $('#hour').value; await wait(200); if ($('#hour').value !== stop) bad('the day does not stop'); press('[data-do=now]');
   await open('#map/place', 200); if (map.zones) bad('the colours of the hours stay on other topics');
